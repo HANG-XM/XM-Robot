@@ -6,6 +6,8 @@
 
 from pathlib import Path
 
+import tomllib
+from loguru import logger
 from pydantic import BaseModel, SecretStr
 from pydantic_settings import (
     BaseSettings,
@@ -15,6 +17,9 @@ from pydantic_settings import (
 )
 
 CONFIG_PATH = Path("config/config.toml")
+
+# 解析 config.toml 时视为"文件损坏"的异常集合（TOML 语法错误 / 编码错误 / IO 错误）
+_CONFIG_ERRORS = (tomllib.TOMLDecodeError, UnicodeDecodeError, OSError)
 
 
 class NoPrefixConfig(BaseModel):
@@ -53,6 +58,9 @@ class Settings(BaseSettings):
     # 插件热重载监听（生产默认关闭，修改后需重启核心生效）
     watch_plugins: bool = False
 
+    # config.toml 解析失败时由 load_settings 置为 True（不来自外部源，仅供 /api/status 暴露）
+    config_load_failed: bool = False
+
     @classmethod
     def settings_customise_sources(
         cls,
@@ -70,7 +78,13 @@ class Settings(BaseSettings):
             file_secret_settings,
         ]
         if CONFIG_PATH.exists():
-            sources.append(TomlConfigSettingsSource(settings_cls, toml_file=CONFIG_PATH))
+            try:
+                # 先试读一次：TomlConfigSettingsSource 构造时解析失败会直接抛异常，
+                # 损坏文件跳过该源，让 load_settings 降级为默认配置（含 ERROR 日志与失败标记）
+                tomllib.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+                sources.append(TomlConfigSettingsSource(settings_cls, toml_file=CONFIG_PATH))
+            except _CONFIG_ERRORS:
+                pass
         return tuple(sources)
 
     def masked_summary(self) -> dict[str, str]:
@@ -87,5 +101,20 @@ class Settings(BaseSettings):
 
 
 def load_settings() -> Settings:
-    """加载核心配置（config/config.toml，环境变量可覆盖）。"""
+    """加载核心配置（config/config.toml，环境变量可覆盖）。
+
+    文件损坏时降级为默认配置（空 appid/secret），记录含错误位置的 ERROR 日志，
+    并标记 config_load_failed=True 供 /api/status 暴露给前端。
+    """
+    if CONFIG_PATH.exists():
+        try:
+            tomllib.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+        except _CONFIG_ERRORS as e:
+            logger.error(
+                "配置文件损坏：{}（{}）。已使用默认配置启动，可通过设置页导入合法配置修复",
+                CONFIG_PATH, e,
+            )
+            settings = Settings()
+            settings.config_load_failed = True
+            return settings
     return Settings()

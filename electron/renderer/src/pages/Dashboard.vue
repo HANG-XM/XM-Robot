@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from "vue";
-import { NGrid, NGridItem, NCard } from "naive-ui";
+import { NAlert, NGrid, NGridItem, NCard } from "naive-ui";
 import StatusCard from "../components/StatusCard.vue";
 import QuotaBar from "../components/QuotaBar.vue";
 import { useBotStore } from "../stores/bot";
@@ -25,6 +25,10 @@ const botStatusType = computed(() => (bot.stats.bot_online ? "success" : "error"
 
 <template>
   <div>
+    <n-alert v-if="bot.stats.config_load_failed" type="error" title="配置文件损坏" style="margin-bottom: 12px">
+      配置文件损坏，请通过 设置 → 配置管理 → 导入配置 修复
+    </n-alert>
+
     <n-grid :cols="4" :x-gap="12" :y-gap="12">
       <n-grid-item><status-card title="Bot 状态" :value="botStatus" :type="botStatusType" /></n-grid-item>
       <n-grid-item><status-card title="最近一分钟消息" :value="bot.stats.last_minute_messages" /></n-grid-item>

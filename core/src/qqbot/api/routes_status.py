@@ -48,6 +48,7 @@ async def get_status(request: Request) -> dict:
         "uptime": round(time.time() - started_at, 2),
         "bot": bot_info["bot"],
         "bot_name": bot_info["bot_name"],
+        "config_load_failed": bool(getattr(request.app.state, "config_load_failed", False)),
     }
 
 
@@ -124,4 +125,5 @@ async def get_stats(request: Request) -> dict:
         "today_active_messages": today_active,
         "active_quota_limit": quota_limit,
         "plugin_count": plugin_count,
+        "config_load_failed": bool(getattr(app.state, "config_load_failed", False)),
     }

@@ -70,6 +70,7 @@ class QQBotApp:
             dispatcher=self.dispatcher,
             status_provider=self._bot_online,
             bot_status_provider=self._get_bot_status,
+            config_load_failed=self.settings.config_load_failed,
         )
         init_db(self.settings.db_path)
         self.reply_manager.start()

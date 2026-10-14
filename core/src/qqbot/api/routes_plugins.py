@@ -11,6 +11,7 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from qqbot.api import auth
@@ -132,6 +133,11 @@ async def active_send(body: ActiveSendBody, request: Request) -> dict:
         raise HTTPException(status_code=429, detail=str(e)) from e
     except ActivePermissionError as e:
         raise HTTPException(status_code=403, detail=str(e)) from e
+    except RuntimeError as e:
+        # BotAPI 未注入（未配置凭据或客户端未就绪）：503 而非 500
+        return JSONResponse(status_code=503, content={"ok": False, "error": "核心未就绪", "detail": str(e)})
+    except Exception as e:  # noqa: BLE001 - 兜底：透出详细错误而非裸 500
+        return JSONResponse(status_code=500, content={"ok": False, "error": f"发送失败：{e!r}"})
     return {"ok": True, "result": result}
 
 
@@ -149,6 +155,11 @@ async def active_wakeup(body: WakeupBody, request: Request) -> dict:
         raise HTTPException(status_code=429, detail=str(e)) from e
     except ActivePermissionError as e:
         raise HTTPException(status_code=403, detail=str(e)) from e
+    except RuntimeError as e:
+        # BotAPI 未注入（未配置凭据或客户端未就绪）：503 而非 500
+        return JSONResponse(status_code=503, content={"ok": False, "error": "核心未就绪", "detail": str(e)})
+    except Exception as e:  # noqa: BLE001 - 兜底：透出详细错误而非裸 500
+        return JSONResponse(status_code=500, content={"ok": False, "error": f"发送失败：{e!r}"})
     return {"ok": True, "result": result}
 
 
@@ -183,5 +194,6 @@ async def simulate_command(body: CommandBody, request: Request) -> dict:
         content=body.content,
         message_scene="group" if is_group else "c2c",
     )
-    matched = await dp.dispatch(event)
-    return {"ok": True, "matched": matched}
+    result = await dp.dispatch(event)
+    # sent=False 时仍返回 200，但 ok=false：前端据此显示"发送失败"而非"成功"
+    return {"ok": result.sent, "matched": result.matched, "error": result.error}

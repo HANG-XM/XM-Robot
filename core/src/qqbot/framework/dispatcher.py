@@ -1,5 +1,6 @@
 """消息分发器：创建回复上下文、发布事件、解析并执行插件命令。"""
 
+from dataclasses import dataclass
 from typing import Any
 
 from qqbot.command.parser import parse
@@ -11,6 +12,20 @@ from qqbot.plugin import permission
 from qqbot.plugin.context import PluginContext
 
 log = get_logger("dispatcher")
+
+
+@dataclass
+class DispatchResult:
+    """一次分发的结果。
+
+    matched：执行的命令名（未命中命令为 None）
+    sent：命令处理器是否执行成功（False 表示执行失败或未执行）
+    error：失败原因（权限不足 / 插件异常等），成功或未命中时为 None
+    """
+
+    matched: str | None = None
+    sent: bool = False
+    error: str | None = None
 
 
 class Dispatcher:
@@ -33,8 +48,8 @@ class Dispatcher:
         self.settings = settings
         self.framework: Any = None
 
-    async def dispatch(self, event: MessageEvent) -> str | None:
-        """分发消息事件，返回执行的命令名（未命中命令返回 None）。"""
+    async def dispatch(self, event: MessageEvent) -> DispatchResult:
+        """分发消息事件，返回 DispatchResult（含命中命令、执行状态与失败原因）。"""
         # a. 创建被动回复上下文（决定该 msg_id 的可用次数与有效期）
         self.reply_manager.create_context(event.msg_id, event.event_type, event.message_scene)
 
@@ -43,22 +58,22 @@ class Dispatcher:
 
         # c. 按规则判断是否尝试匹配命令
         if self.plugin_manager is None or self.settings is None:
-            return None
+            return DispatchResult()
         if not self._should_match_command(event):
-            return None
+            return DispatchResult()
 
         parsed = parse(event.content, self.settings.command_prefix)
         if parsed is None:
-            return None
+            return DispatchResult()
         name, args = parsed
 
         cmd = self.plugin_manager.command_registry.find(name)
         if cmd is None:
             log.debug("未匹配的命令：{}", name)
-            return None
+            return DispatchResult()
         if not self.plugin_manager.is_enabled(cmd.plugin_name):
             log.info("插件已禁用，跳过命令：plugin={} command={}", cmd.plugin_name, name)
-            return None
+            return DispatchResult(error=f"插件已禁用：{cmd.plugin_name}")
 
         # d. 构造插件上下文
         plugin = self.plugin_manager.plugins.get(cmd.plugin_name)
@@ -81,7 +96,7 @@ class Dispatcher:
                 await ctx.reply("权限不足，无法执行该命令")
             except Exception:
                 log.debug("权限不足提示回复失败", exc_info=True)
-            return None
+            return DispatchResult(error="权限不足")
 
         # f. 执行命令处理器：插件异常仅记录，不崩溃主流程
         try:
@@ -93,7 +108,8 @@ class Dispatcher:
                 "title": "插件执行异常",
                 "detail": f"{cmd.plugin_name}/{name}: {e!r}",
             })
-        return cmd.name
+            return DispatchResult(matched=cmd.name, sent=False, error=str(e))
+        return DispatchResult(matched=cmd.name, sent=True)
 
     def _should_match_command(self, event: MessageEvent) -> bool:
         """根据 command_prefix 与 no_prefix 配置判断是否尝试匹配命令。"""

@@ -75,10 +75,12 @@ def create_app(
     dispatcher=None,
     status_provider=None,
     bot_status_provider=None,
+    config_load_failed: bool = False,
 ) -> FastAPI:
     """创建 FastAPI 应用：全量 Bearer Token 鉴权 + 本地 CORS + WebSocket 推送。
 
     仅监听 127.0.0.1（由启动方决定）。
+    config_load_failed：config.toml 解析失败时为 True，供 /api/status、/api/stats 暴露。
     """
     auth.set_token(token)
 
@@ -110,6 +112,7 @@ def create_app(
     app.state.dispatcher = dispatcher
     app.state.status_provider = status_provider
     app.state.bot_status_provider = bot_status_provider
+    app.state.config_load_failed = config_load_failed
 
     # 消息量统计（仪表盘数据源）
     stats = routes_status.StatsRecorder()

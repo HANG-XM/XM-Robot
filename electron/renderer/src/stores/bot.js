@@ -20,6 +20,7 @@ export const useBotStore = defineStore("bot", {
       today_active_messages: 0,
       active_quota_limit: 0,
       plugin_count: 0,
+      config_load_failed: false,
     },
     _timer: null,
   }),

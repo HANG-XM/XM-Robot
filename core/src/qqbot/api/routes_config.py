@@ -9,10 +9,10 @@ from typing import Any
 import tomllib
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse, PlainTextResponse
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, ConfigDict, SecretStr, ValidationError
 
 from qqbot.api import auth
-from qqbot.config import CONFIG_PATH, Settings
+from qqbot.config import CONFIG_PATH, NoPrefixConfig
 
 router = APIRouter(dependencies=[Depends(auth.verify_token)])
 
@@ -71,15 +71,28 @@ def _has_credential(data: dict[str, Any]) -> bool:
     return bool(data.get("appid")) and bool(data.get("secret"))
 
 
+# 解析现有 config.toml 视为"文件损坏"的异常集合
+_CONFIG_ERRORS = (tomllib.TOMLDecodeError, UnicodeDecodeError, OSError)
+
+
+def _read_config_data() -> dict[str, Any]:
+    """读取现有 config.toml；文件损坏时返回空 dict（降级），保证 UI 仍可读写修复。"""
+    if not CONFIG_PATH.exists():
+        return {}
+    try:
+        data = tomllib.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+    except _CONFIG_ERRORS:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
 @router.get("/api/config")
 async def get_config() -> dict:
     """读取当前配置；secret 只返回是否已设置，不回传明文。
 
     config_exists 表示 config.toml 已存在且包含非空 appid/secret。
     """
-    data: dict[str, Any] = {}
-    if CONFIG_PATH.exists():
-        data = tomllib.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+    data = _read_config_data()
     result = {k: data.get(k) for k in _KEYS if k != "secret" and k in data}
     result["secret_set"] = bool(data.get("secret"))
     result["no_prefix"] = {
@@ -97,10 +110,9 @@ async def put_config(body: ConfigBody) -> dict:
     """合并写入 config/config.toml。secret 为空不覆盖。
 
     若 appid/secret 从空变为非空，返回 need_restart=true。
+    配置文件损坏时按空配置处理：保存后整体覆盖，即完成修复。
     """
-    data: dict[str, Any] = {}
-    if CONFIG_PATH.exists():
-        data = tomllib.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+    data = _read_config_data()
 
     old_has_credential = _has_credential(data)
     old_watch_plugins = bool(data.get("watch_plugins", False))
@@ -144,20 +156,66 @@ class ImportBody(BaseModel):
     content: str
 
 
+class ImportedConfig(BaseModel):
+    """导入配置的独立校验模型：字段与 Settings 一致，但不复写 settings_customise_sources。
+
+    Settings.model_validate 会重新构建 TomlConfigSettingsSource 并读取磁盘上的
+    config.toml——文件损坏时导入接口（唯一的修复途径）自身就会失败。
+    本模型只校验请求体内容，与磁盘状态解耦。
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    appid: str = ""
+    secret: SecretStr = SecretStr("")
+    intents: bool = True
+    command_prefix: str = "/"
+    superusers: list[int] = []
+    no_prefix: NoPrefixConfig = NoPrefixConfig()
+    db_path: str = "data/bot.db"
+    log_level: str = "INFO"
+    plugins_dir: str = "plugins"
+    watch_plugins: bool = False
+
+
+def _locate_line(content: str, key: str) -> int | None:
+    """在 TOML 原文中定位键/表首次出现的行号（1 起），用于校验错误定位。"""
+    import re
+
+    for i, line in enumerate(content.splitlines(), start=1):
+        if re.match(rf"\s*\[?{re.escape(key)}\]?\s*=", line) or line.strip() == f"[{key}]":
+            return i
+    return None
+
+
+def _format_validation_errors(content: str, exc: ValidationError) -> str:
+    """把 pydantic 校验错误逐条映射回 TOML 行号，输出可读的多行错误信息。"""
+    parts: list[str] = []
+    for err in exc.errors():
+        loc = ".".join(str(v) for v in err.get("loc", [])) or "(顶层)"
+        line = _locate_line(content, str(err.get("loc", ("",))[0])) if err.get("loc") else None
+        where = f"第 {line} 行" if line else "位置未知"
+        parts.append(f"{where} {loc}: {err.get('msg', '校验失败')}")
+    return "；".join(parts)
+
+
 @router.post("/api/config/import")
 async def import_config(body: ImportBody):
-    """全量覆盖 config.toml。TOML 语法 + Settings 字段双重校验。"""
+    """全量覆盖 config.toml。TOML 语法 + 字段双重校验（不读磁盘上的现有配置）。"""
     try:
         parsed = tomllib.loads(body.content)
     except tomllib.TOMLDecodeError as e:
+        # TOMLDecodeError 的消息自带行号/列号
         return JSONResponse(status_code=400, content={"ok": False, "error": f"TOML 解析失败：{e}"})
     if not isinstance(parsed, dict):
         return JSONResponse(status_code=400, content={"ok": False, "error": "TOML 内容必须是键值表"})
-    # model_validate 只校验字段类型，不触发 settings 外部源合并
     try:
-        Settings.model_validate(parsed)
+        ImportedConfig.model_validate(parsed)
     except ValidationError as e:
-        return JSONResponse(status_code=400, content={"ok": False, "error": f"配置字段校验失败：{e}"})
+        return JSONResponse(
+            status_code=400,
+            content={"ok": False, "error": f"配置字段校验失败：{_format_validation_errors(body.content, e)}"},
+        )
     CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
     CONFIG_PATH.write_text(body.content, encoding="utf-8")
     return {"ok": True, "need_restart": True}

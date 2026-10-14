@@ -20,6 +20,7 @@ const dialog = useDialog();
 const saving = ref(false);
 const restarting = ref(false);
 const needRestart = ref(false);
+const configLoadFailed = ref(false);
 
 const form = ref({
   appid: "",
@@ -57,6 +58,13 @@ onMounted(async () => {
   form.value.db_path = cfg.db_path || "data/bot.db";
   form.value.watch_plugins = cfg.watch_plugins ?? false;
   closeAction.value = await window.qqbot.getCloseAction();
+  // 配置文件损坏时高亮导入配置按钮，引导用户修复
+  try {
+    const status = await get("/api/status");
+    configLoadFailed.value = !!status.config_load_failed;
+  } catch {
+    configLoadFailed.value = false;
+  }
 });
 
 /** 关闭行为：立即生效，随改随存。 */
@@ -311,7 +319,10 @@ async function importConfig() {
       </template>
       <n-space>
         <n-button size="small" @click="exportConfig">导出配置</n-button>
-        <n-button size="small" @click="importConfig">导入配置</n-button>
+        <n-button size="small" :type="configLoadFailed ? 'error' : 'default'" :ghost="configLoadFailed" @click="importConfig">
+          导入配置
+        </n-button>
+        <n-tag v-if="configLoadFailed" size="small" type="error">配置文件已损坏，请导入合法配置修复</n-tag>
       </n-space>
     </n-card>
 

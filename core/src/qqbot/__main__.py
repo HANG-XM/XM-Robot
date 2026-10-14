@@ -19,10 +19,15 @@ from qqbot.storage import db as storage_db
 
 
 def main() -> None:
+    # 先按默认级别初始化日志：load_settings 在配置损坏时需要记录 ERROR（含文件与错误位置）
+    setup_logging()
     settings = load_settings()
-    setup_logging(settings.log_level)
+    if settings.log_level.upper() != "INFO":
+        setup_logging(settings.log_level)  # 按配置重建日志 sink
     log = get_logger("main")
     log.info("QQBot 核心启动中，配置：{}", settings.masked_summary())
+    if settings.config_load_failed:
+        log.warning("配置文件加载失败，已降级为默认配置；请通过设置页导入合法配置修复")
 
     # 框架组件初始化（QQ 客户端需在事件循环内创建，见 app.py）
     bus = EventBus()
