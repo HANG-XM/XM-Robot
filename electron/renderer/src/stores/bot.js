@@ -1,0 +1,47 @@
+/**
+ * Bot 状态 store：核心就绪状态、在线状态、仪表盘统计（轮询 /api/stats）。
+ */
+
+import { defineStore } from "pinia";
+import { get, initClient, resetClient } from "../api/client";
+
+export const useBotStore = defineStore("bot", {
+  state: () => ({
+    coreReady: false,
+    stats: {
+      uptime: 0,
+      bot_online: false,
+      total_messages: 0,
+      messages_per_minute: [],
+      last_minute_messages: 0,
+      today_active_messages: 0,
+      active_quota_limit: 0,
+      plugin_count: 0,
+    },
+    _timer: null,
+  }),
+  actions: {
+    /** 初始化：等核心就绪后开始轮询统计；核心退出时重置。 */
+    async init() {
+      await initClient();
+      this.coreReady = true;
+      await this.fetchStats();
+      this._timer = setInterval(() => this.fetchStats(), 5000);
+
+      window.qqbot.onCoreReady(() => {
+        resetClient();
+        initClient().then(() => {
+          this.coreReady = true;
+          this.fetchStats();
+        });
+      });
+    },
+    async fetchStats() {
+      try {
+        this.stats = await get("/api/stats");
+      } catch {
+        // 核心暂时不可达：保持上次数据
+      }
+    },
+  },
+});

@@ -1,0 +1,62 @@
+{
+  "name": "qqbot-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "QQ 机器人桌面壳（Electron + Vue3 + Naive UI）",
+  "main": "main.js",
+  "scripts": {
+    "dev": "concurrently -k \"vite\" \"wait-on tcp:127.0.0.1:5173 && electron .\"",
+    "build": "vite build",
+    "start": "electron .",
+    "dist": "electron-builder"
+  },
+  "build": {
+    "appId": "com.yourname.qqbot",
+    "productName": "QQBot",
+    "win": {
+      "target": "nsis",
+      "icon": "resources/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    },
+    "extraResources": [
+      {
+        "from": "resources/qqbot-core.exe",
+        "to": "qqbot-core.exe"
+      },
+      {
+        "from": "resources/tray.png",
+        "to": "tray.png"
+      },
+      {
+        "from": "../core/plugins",
+        "to": "plugins"
+      }
+    ],
+    "files": [
+      "renderer/dist/**",
+      "main.js",
+      "preload.js",
+      "resources/**",
+      "!resources/qqbot-core.exe"
+    ]
+  },
+  "dependencies": {
+    "axios": "^1.7.0",
+    "naive-ui": "^2.40.0",
+    "pinia": "^2.2.0",
+    "vue": "^3.5.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^5.1.0",
+    "concurrently": "^9.0.0",
+    "electron": "^30.0.0",
+    "electron-builder": "^24.13.3",
+    "vite": "^5.4.0",
+    "wait-on": "^8.0.0"
+  }
+}

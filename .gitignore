@@ -1,0 +1,48 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# PyInstaller
+build/
+dist/
+*.spec.bak
+
+# Electron / Node
+node_modules/
+electron/dist/
+electron/out/
+electron/resources/qqbot-core.exe
+
+# 构建产物
+QQBot Setup *.exe
+*.exe
+*.msi
+
+# 运行时数据（关键：绝不提交）
+data/
+config/config.toml
+config/.env
+*.db
+*.db-journal
+*.log
+logs/
+
+# IDE / 系统
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+desktop.ini
+
+# 临时
+*.tmp
+.cache/
+
+/QQBot/
+/QQBot.exe

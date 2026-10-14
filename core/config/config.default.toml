@@ -1,0 +1,17 @@
+# QQBot 核心配置模板（默认不含密钥）。
+# 首次运行由桌面端引导页生成 config/config.toml；也可复制本文件手动填写。
+# 环境变量（前缀 QQBOT_）优先级高于本文件。
+
+# QQ 开放平台凭证
+appid = ""
+secret = ""
+
+# 机器人行为
+intents = true
+command_prefix = "/"
+superusers = []
+
+# 运行时
+db_path = "data/bot.db"
+log_level = "INFO"
+plugins_dir = "plugins"

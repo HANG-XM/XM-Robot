@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "qqbot-core"
+version = "0.1.0"
+description = "QQ 机器人桌面框架核心（Python 部分）"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi",
+    "uvicorn[standard]",
+    "pydantic",
+    "pydantic-settings>=2.2",
+    "sqlmodel",
+    "loguru",
+    "qq-botpy-v2",
+    "httpx",
+    "apscheduler",
+    "watchfiles",
+    "rich",
+]
+
+[project.scripts]
+qqbot-core = "qqbot.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

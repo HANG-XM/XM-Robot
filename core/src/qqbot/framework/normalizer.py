@@ -1,0 +1,137 @@
+"""消息事件标准化：把 botpy 原始消息对象转换为统一的 MessageEvent。"""
+
+import time
+from dataclasses import asdict, dataclass
+from datetime import datetime
+from typing import Any
+
+EVENT_C2C = "C2C_MESSAGE_CREATE"
+EVENT_GROUP_AT = "GROUP_AT_MESSAGE_CREATE"
+EVENT_GROUP = "GROUP_MESSAGE_CREATE"
+
+
+def _parse_timestamp(value: Any) -> int:
+    """把 RFC3339 时间字符串解析为 Unix 秒，失败则取当前时间。"""
+    if isinstance(value, (int, float)):
+        return int(value)
+    if isinstance(value, str):
+        try:
+            return int(datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp())
+        except ValueError:
+            pass
+    return int(time.time())
+
+
+def _media_list(message: Any) -> list[dict] | None:
+    """把附件对象列表转换为可序列化的字典列表。"""
+    attachments = getattr(message, "attachments", None)
+    if not attachments:
+        return None
+    return [
+        {
+            "content_type": getattr(a, "content_type", None),
+            "url": getattr(a, "url", None),
+            "filename": getattr(a, "filename", None),
+            "width": getattr(a, "width", None),
+            "height": getattr(a, "height", None),
+            "size": getattr(a, "size", None),
+        }
+        for a in attachments
+    ]
+
+
+def _author_dict(message: Any, fallback_openid: str) -> dict:
+    """优先取原始事件体中的 author 字典，兜底用 openid 构造。"""
+    raw = getattr(message, "raw", None) or {}
+    raw_author = raw.get("author") if isinstance(raw, dict) else None
+    if isinstance(raw_author, dict) and raw_author:
+        return raw_author
+    return {"openid": fallback_openid}
+
+
+@dataclass
+class MessageEvent:
+    """标准化后的消息事件，贯穿框架与插件体系。
+
+    message_scene 取值："c2c" / "group"，决定被动回复参数与发送通道。
+    """
+
+    id: str
+    event_type: str
+    timestamp: int
+    user_openid: str
+    group_openid: str | None = None
+    msg_id: str = ""
+    content: str = ""
+    message_type: int = 0
+    media: list[dict] | None = None
+    author: dict | None = None
+    message_scene: str = "c2c"
+    raw: Any = None
+
+    def to_payload(self) -> dict:
+        """转换为可 JSON 序列化的字典（剔除 raw 原始对象）。"""
+        return {
+            "id": self.id,
+            "event_type": self.event_type,
+            "timestamp": self.timestamp,
+            "user_openid": self.user_openid,
+            "group_openid": self.group_openid,
+            "msg_id": self.msg_id,
+            "content": self.content,
+            "message_type": self.message_type,
+            "media": self.media,
+            "author": self.author,
+            "message_scene": self.message_scene,
+        }
+
+
+class EventNormalizer:
+    """botpy 消息对象 -> MessageEvent 转换器。"""
+
+    @staticmethod
+    def from_c2c(message: Any) -> MessageEvent:
+        """C2C_MESSAGE_CREATE：user_openid 取 author.user_openid。"""
+        openid = getattr(message.author, "user_openid", None) or ""
+        return MessageEvent(
+            id=getattr(message, "event_id", None) or "",
+            event_type=EVENT_C2C,
+            timestamp=_parse_timestamp(getattr(message, "timestamp", None)),
+            user_openid=openid,
+            group_openid=None,
+            msg_id=message.id or "",
+            content=message.content or "",
+            message_type=getattr(message, "message_type", None) or 0,
+            media=_media_list(message),
+            author=_author_dict(message, openid),
+            message_scene="c2c",
+            raw=message,
+        )
+
+    @staticmethod
+    def from_group_at(message: Any) -> MessageEvent:
+        """GROUP_AT_MESSAGE_CREATE：user_openid 取 author.member_openid。"""
+        return EventNormalizer._from_group(message, EVENT_GROUP_AT)
+
+    @staticmethod
+    def from_group(message: Any) -> MessageEvent:
+        """GROUP_MESSAGE_CREATE（群消息全量模式）：与群@消息同构。"""
+        return EventNormalizer._from_group(message, EVENT_GROUP)
+
+    @staticmethod
+    def _from_group(message: Any, event_type: str) -> MessageEvent:
+        openid = getattr(message.author, "member_openid", None) or ""
+        return MessageEvent(
+            id=getattr(message, "event_id", None) or "",
+            event_type=event_type,
+            timestamp=_parse_timestamp(getattr(message, "timestamp", None)),
+            user_openid=openid,
+            group_openid=getattr(message, "group_openid", None) or "",
+            msg_id=message.id or "",
+            content=message.content or "",
+            message_type=getattr(message, "message_type", None) or 0,
+            media=_media_list(message),
+            author=_author_dict(message, openid),
+            message_scene="group",
+            raw=message,
+        )

@@ -1,0 +1,177 @@
+"""核心应用编排：装配配置、日志、存储、API 服务与 QQ 客户端。"""
+
+import asyncio
+import json
+from contextlib import suppress
+
+import uvicorn
+from botpy.flags import Intents
+
+from qqbot.api.auth import generate_token
+from qqbot.api.server import create_app
+from qqbot.config import Settings
+from qqbot.framework.active_service import ActiveMessageService
+from qqbot.framework.bus import EventBus
+from qqbot.framework.client import QQBotClient
+from qqbot.framework.dispatcher import Dispatcher
+from qqbot.framework.reply_manager import ReplyManager
+from qqbot.framework.rich_media import RichMediaService
+from qqbot.framework.sender import MessageSender
+from qqbot.logging import get_logger
+from qqbot.plugin.manager import PluginManager
+from qqbot.storage.db import init_db
+
+log = get_logger("app")
+
+
+class QQBotApp:
+    """QQBot 核心应用：Web 服务与 QQ 客户端并行运行。"""
+
+    def __init__(
+        self,
+        settings: Settings,
+        bus: EventBus,
+        reply_manager: ReplyManager,
+        dispatcher: Dispatcher,
+        sender: MessageSender,
+        plugin_manager: PluginManager | None = None,
+        active_service: ActiveMessageService | None = None,
+        rich_media: RichMediaService | None = None,
+    ) -> None:
+        self.settings = settings
+        self.bus = bus
+        self.reply_manager = reply_manager
+        self.dispatcher = dispatcher
+        self.sender = sender
+        self.plugin_manager = plugin_manager
+        self.active_service = active_service
+        self.rich_media = rich_media
+        # 反注框架门面：dispatcher 构造 PluginContext 时使用，插件经 ctx.framework 触达能力
+        self.dispatcher.framework = self
+        if self.plugin_manager is not None:
+            self.plugin_manager.framework = self
+        self.client: QQBotClient | None = None
+        self._client_task: asyncio.Task | None = None
+        self.token: str = ""
+        self._server: uvicorn.Server | None = None
+
+    async def run(self) -> None:
+        """启动核心并阻塞运行，直到收到退出信号（Ctrl+C 等）。"""
+        # 1. Web 服务
+        self.token = generate_token()
+        fastapi_app = create_app(
+            self.token,
+            bus=self.bus,
+            plugin_manager=self.plugin_manager,
+            active_service=self.active_service,
+            dispatcher=self.dispatcher,
+            status_provider=self._bot_online,
+        )
+        init_db(self.settings.db_path)
+        self.reply_manager.start()
+
+        # 日志桥接到总线（/ws/logs 推送源）
+        from qqbot.logging import attach_bus
+        attach_bus(self.bus, asyncio.get_running_loop())
+        # 主动消息关键事件通知（额度耗尽/权限拒绝）
+        if self.active_service is not None:
+            self.active_service.set_bus(self.bus)
+
+        # 插件系统：加载全部插件并启动热重载监听（数据库就绪后，插件可用 KV）
+        if self.plugin_manager is not None:
+            await self.plugin_manager.load_all()
+            await self.plugin_manager.start_watching()
+
+        config = uvicorn.Config(
+            fastapi_app,
+            host="127.0.0.1",
+            port=0,  # 由系统分配可用端口
+            log_level="warning",
+            access_log=False,
+        )
+        self._server = uvicorn.Server(config)
+        server_task = asyncio.create_task(self._server.serve(), name="uvicorn")
+
+        port = await self._wait_for_port(server_task)
+        # 第一行 stdout 输出握手信息，供 Electron 主进程读取
+        print(json.dumps({"port": port, "token": self.token}), flush=True)
+        log.info("API 服务已就绪：127.0.0.1:{}", port)
+
+        # 2. QQ 客户端（与 Web 服务并行）
+        await self._start_qq_client()
+
+        # 3. 阻塞运行直至退出信号（uvicorn 内部处理 SIGINT/SIGTERM）
+        await server_task
+        await self._shutdown()
+        log.info("核心已退出")
+
+    async def _start_qq_client(self) -> None:
+        """创建并启动 QQ 客户端任务，注入 BotAPI 到发送器。"""
+        appid = self.settings.appid
+        secret = self.settings.secret.get_secret_value()
+        if not appid or not secret:
+            log.warning("未配置 appid/secret，跳过 QQ 客户端启动（仅运行 Web 服务）")
+            return
+
+        # intents=true：订阅群聊/C2C 事件（GROUP_AND_C2C_EVENT）
+        intents = Intents(public_messages=True) if self.settings.intents else Intents.none()
+
+        # 必须在事件循环内构造：botpy 会绑定当前运行中的事件循环
+        self.client = QQBotClient(
+            dispatcher=self.dispatcher,
+            intents=intents,
+            bot_log=None,  # 禁用 botpy 文件日志拓展，保留控制台输出
+            ext_handlers=False,
+        )
+        # botpy 的 BotAPI 在 Client 构造时即创建，直接注入发送器与主动消息/富媒体服务
+        self.sender.set_api(self.client.api)
+        if self.active_service is not None:
+            self.active_service.set_api(self.client.api)
+        if self.rich_media is not None:
+            self.rich_media.set_api(self.client.api)
+
+        self._client_task = asyncio.create_task(
+            self.client.start(appid, secret), name="qq-client"
+        )
+        self._client_task.add_done_callback(self._on_client_done)
+        log.info("QQ 客户端启动中（appid={}）", appid)
+
+    def _bot_online(self) -> bool:
+        """Bot 在线状态（供 /api/stats）。"""
+        if self.client is None or self._client_task is None:
+            return False
+        return not self._client_task.done()
+
+    def _on_client_done(self, task: asyncio.Task) -> None:
+        if task.cancelled():
+            return
+        exc = task.exception()
+        if exc is not None:
+            log.error("QQ 客户端异常退出：{!r}（请检查 appid/secret 与网络）", exc)
+        else:
+            log.info("QQ 客户端已停止")
+
+    async def _shutdown(self) -> None:
+        """优雅关闭：QQ 客户端 → 插件系统 → 回复清理任务。"""
+        if self._client_task is not None:
+            self._client_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await self._client_task
+        if self.client is not None:
+            with suppress(Exception):
+                await self.client.close()
+        if self.plugin_manager is not None:
+            await self.plugin_manager.stop_watching()
+            await self.plugin_manager.unload_all()
+        await self.reply_manager.stop()
+
+    async def _wait_for_port(self, server_task: asyncio.Task) -> int:
+        """等待 uvicorn 完成端口绑定，返回实际监听端口。"""
+        assert self._server is not None
+        while not self._server.started:
+            if server_task.done():
+                # 启动阶段即失败，抛出真实异常
+                server_task.result()
+                raise RuntimeError("API 服务启动失败")
+            await asyncio.sleep(0.05)
+        return self._server.servers[0].sockets[0].getsockname()[1]

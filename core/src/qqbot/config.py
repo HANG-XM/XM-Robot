@@ -1,0 +1,80 @@
+"""配置加载模块。
+
+从 config/config.toml 读取配置；环境变量（前缀 QQBOT_）优先级高于配置文件。
+敏感字段（secret）使用 SecretStr，避免被意外打印。
+"""
+
+from pathlib import Path
+
+from pydantic import SecretStr
+from pydantic_settings import (
+    BaseSettings,
+    PydanticBaseSettingsSource,
+    SettingsConfigDict,
+    TomlConfigSettingsSource,
+)
+
+CONFIG_PATH = Path("config/config.toml")
+
+
+class Settings(BaseSettings):
+    """核心配置。
+
+    环境变量覆盖示例：
+        QQBOT_APPID=xxx
+        QQBOT_SECRET=xxx
+        QQBOT_SUPERUSERS='[10000, 10001]'
+    """
+
+    model_config = SettingsConfigDict(env_prefix="QQBOT_", extra="ignore")
+
+    # QQ 开放平台凭证
+    appid: str = ""
+    secret: SecretStr = SecretStr("")
+
+    # 机器人行为
+    intents: bool = True
+    command_prefix: str = "/"
+    superusers: list[int] = []
+
+    # 运行时
+    db_path: str = "data/bot.db"
+    log_level: str = "INFO"
+    plugins_dir: str = "plugins"
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        # 优先级从高到低：初始化参数 > 环境变量 > .env > secrets > config/config.toml
+        sources: list[PydanticBaseSettingsSource] = [
+            init_settings,
+            env_settings,
+            dotenv_settings,
+            file_secret_settings,
+        ]
+        if CONFIG_PATH.exists():
+            sources.append(TomlConfigSettingsSource(settings_cls, toml_file=CONFIG_PATH))
+        return tuple(sources)
+
+    def masked_summary(self) -> dict[str, str]:
+        """输出用于日志的安全摘要，敏感字段脱敏。"""
+        return {
+            "appid": self.appid or "(未设置)",
+            "secret": "已设置" if self.secret.get_secret_value() else "(未设置)",
+            "command_prefix": self.command_prefix,
+            "db_path": self.db_path,
+            "plugins_dir": self.plugins_dir,
+            "log_level": self.log_level,
+            "superusers": f"{len(self.superusers)} 个",
+        }
+
+
+def load_settings() -> Settings:
+    """加载核心配置（config/config.toml，环境变量可覆盖）。"""
+    return Settings()

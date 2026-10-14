@@ -1,0 +1,104 @@
+<script setup>
+import { h, onMounted, ref } from "vue";
+import { NButton, NDataTable, NModal, NInput, NSpace, NTag, useMessage } from "naive-ui";
+import { usePluginsStore } from "../stores/plugins";
+
+const store = usePluginsStore();
+const message = useMessage();
+
+const showConfig = ref(false);
+const configTarget = ref("");
+const configText = ref("");
+
+const columns = [
+  { title: "名称", key: "name" },
+  { title: "版本", key: "version" },
+  { title: "描述", key: "description" },
+  {
+    title: "状态",
+    key: "enabled",
+    render: (row) =>
+      h(NTag, { size: "small", type: row.enabled ? "success" : "default" }, () =>
+        row.enabled ? "已启用" : "已禁用"
+      ),
+  },
+  {
+    title: "命令",
+    key: "commands",
+    render: (row) => (row.commands || []).map((c) => "/" + c).join("  "),
+  },
+  {
+    title: "操作",
+    key: "actions",
+    render: (row) =>
+      h(NSpace, { size: 4 }, () => [
+        h(
+          NButton,
+          {
+            size: "tiny",
+            type: row.enabled ? "warning" : "success",
+            onClick: () => toggle(row),
+          },
+          () => (row.enabled ? "禁用" : "启用")
+        ),
+        h(NButton, { size: "tiny", onClick: () => reload(row) }, () => "重载"),
+        h(NButton, { size: "tiny", onClick: () => openConfig(row) }, () => "配置"),
+      ]),
+  },
+];
+
+async function toggle(row) {
+  try {
+    if (row.enabled) await store.disable(row.name);
+    else await store.enable(row.name);
+    message.success(`${row.name} 已${row.enabled ? "禁用" : "启用"}`);
+  } catch (e) {
+    message.error(`操作失败：${e.message}`);
+  }
+}
+
+async function reload(row) {
+  try {
+    await store.reload(row.name);
+    message.success(`${row.name} 已重载`);
+  } catch (e) {
+    message.error(`重载失败：${e.message}`);
+  }
+}
+
+async function openConfig(row) {
+  configTarget.value = row.name;
+  const cfg = await store.fetchConfig(row.name);
+  configText.value = JSON.stringify(cfg, null, 2);
+  showConfig.value = true;
+}
+
+async function saveConfig() {
+  try {
+    const parsed = JSON.parse(configText.value || "{}");
+    await store.saveConfig(configTarget.value, parsed);
+    showConfig.value = false;
+    message.success("配置已保存");
+  } catch (e) {
+    message.error(`保存失败：${e.message}`);
+  }
+}
+
+onMounted(() => store.fetchAll());
+</script>
+
+<template>
+  <div>
+    <n-data-table :columns="columns" :data="store.list" :loading="store.loading" size="small" />
+
+    <n-modal v-model:show="showConfig" preset="card" :title="`插件配置：${configTarget}`" style="width: 560px">
+      <n-input v-model:value="configText" type="textarea" :rows="12" placeholder="{}" />
+      <template #footer>
+        <n-space justify="end">
+          <n-button @click="showConfig = false">取消</n-button>
+          <n-button type="primary" @click="saveConfig">保存</n-button>
+        </n-space>
+      </template>
+    </n-modal>
+  </div>
+</template>

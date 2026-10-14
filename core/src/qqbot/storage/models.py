@@ -1,0 +1,74 @@
+"""SQLModel 数据模型定义。"""
+
+import time
+
+from sqlmodel import Field, SQLModel
+
+
+def _now() -> int:
+    """当前 Unix 时间戳（秒）。"""
+    return int(time.time())
+
+
+class User(SQLModel, table=True):
+    """用户表：以 openid 为主键。
+
+    不同 Bot 下同一用户的 openid 不同，存储层无需跨 Bot 关联。
+    """
+
+    __tablename__ = "users"
+
+    openid: str = Field(primary_key=True)
+    union_openid: str | None = None
+    nickname: str | None = None
+    created_at: int = Field(default_factory=_now)
+    updated_at: int = Field(default_factory=_now)
+
+
+class Group(SQLModel, table=True):
+    """群表：以 group_openid 为主键。"""
+
+    __tablename__ = "groups"
+
+    group_openid: str = Field(primary_key=True)
+    created_at: int = Field(default_factory=_now)
+    updated_at: int = Field(default_factory=_now)
+
+
+class KVStore(SQLModel, table=True):
+    """键值存储：namespace + key 复合主键，value 以 JSON 文本存放。"""
+
+    __tablename__ = "kv_store"
+
+    namespace: str = Field(primary_key=True)
+    key: str = Field(primary_key=True)
+    value: str = ""
+    updated_at: int = Field(default_factory=_now)
+
+
+class ActiveMsgCounter(SQLModel, table=True):
+    """主动消息每日计数：target_id + scene + date 复合主键。
+
+    scene 取值：c2c（单聊）/ group（群聊）；date 格式 YYYY-MM-DD。
+    """
+
+    __tablename__ = "active_msg_counter"
+
+    target_id: str = Field(primary_key=True)
+    scene: str = Field(primary_key=True)
+    date: str = Field(primary_key=True)
+    count: int = 0
+    updated_at: int = Field(default_factory=_now)
+
+
+class AuditLog(SQLModel, table=True):
+    """审计日志：记录敏感操作（如主动消息发送、插件变更）。"""
+
+    __tablename__ = "audit_logs"
+
+    id: int | None = Field(default=None, primary_key=True)
+    action: str
+    scene: str | None = None
+    target_id: str | None = None
+    detail: str = ""  # JSON 文本
+    created_at: int = Field(default_factory=_now)

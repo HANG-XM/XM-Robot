@@ -1,0 +1,41 @@
+/**
+ * 插件 store：列表、启停、重载、配置读写。
+ */
+
+import { defineStore } from "pinia";
+import { get, post, put } from "../api/client";
+
+export const usePluginsStore = defineStore("plugins", {
+  state: () => ({
+    list: [],
+    loading: false,
+  }),
+  actions: {
+    async fetchAll() {
+      this.loading = true;
+      try {
+        this.list = await get("/api/plugins");
+      } finally {
+        this.loading = false;
+      }
+    },
+    async enable(name) {
+      await post(`/api/plugins/${name}/enable`);
+      await this.fetchAll();
+    },
+    async disable(name) {
+      await post(`/api/plugins/${name}/disable`);
+      await this.fetchAll();
+    },
+    async reload(name) {
+      await post(`/api/plugins/${name}/reload`);
+      await this.fetchAll();
+    },
+    async fetchConfig(name) {
+      return await get(`/api/plugins/${name}/config`);
+    },
+    async saveConfig(name, config) {
+      await put(`/api/plugins/${name}/config`, config);
+    },
+  },
+});
