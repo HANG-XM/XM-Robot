@@ -17,7 +17,7 @@ dist/
 node_modules/
 electron/dist/
 electron/out/
-electron/resources/qqbot-core.exe
+electron/resources/qqbot-core/
 
 # 构建产物
 QQBot Setup *.exe

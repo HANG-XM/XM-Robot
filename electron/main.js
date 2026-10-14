@@ -19,7 +19,9 @@ const isDev = !app.isPackaged;
 app.setPath("userData", path.join(app.getPath("appData"), "XiaoMengFramework"));
 
 const CORE_DIR = path.resolve(__dirname, "..", "core");
-const CORE_EXE = path.join(process.resourcesPath || "", "qqbot-core.exe");
+// onedir 产物：resources/qqbot-core/qqbot-core.exe + _internal/；
+// onefile 模式下 kill 只能杀掉 bootloader，会遗留持有 QQ 网关连接的子进程（僵尸双进程）
+const CORE_EXE = path.join(process.resourcesPath || "", "qqbot-core", "qqbot-core.exe");
 // 生产模式：核心的工作目录（config/、data/、plugins/ 均相对 cwd）必须可写，
 // 安装目录（Program Files）只读，故指向 userData。
 const CORE_CWD = isDev ? CORE_DIR : app.getPath("userData");
@@ -44,7 +46,8 @@ let coreProcess = null;
 let coreInfo = null; // { port, token }
 let isQuitting = false;
 let intentionalKill = false; // 用户/程序主动 kill，不计入崩溃
-let restarting = false;
+let restarting = false; // restart-core IPC 执行中
+let starting = false; // startCore 握手进行中（含崩溃自动重启）
 let crashCount = 0;
 let lastCrashAt = 0;
 
@@ -87,11 +90,70 @@ function ensureCoreWorkspace() {
 }
 
 /**
+ * 杀死核心进程树并确认退出。
+ * Windows 用 taskkill /T /F（onefile 时代 kill() 只杀 bootloader 会遗留子进程，
+ * onedir 下同样按进程树处理最稳妥）；杀完轮询 tasklist 确认 PID 消失（最长 5 秒）。
+ */
+function killCore() {
+  if (!coreProcess) return Promise.resolve();
+  const pid = coreProcess.pid;
+  coreProcess = null;
+  coreInfo = null;
+
+  if (process.platform !== "win32") {
+    try {
+      process.kill(pid, "SIGTERM");
+    } catch {
+      // 进程已不存在
+    }
+    return Promise.resolve();
+  }
+
+  spawn("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore" });
+  const deadline = Date.now() + 5000;
+  const pidAlive = () =>
+    new Promise((resolve) => {
+      const check = spawn("tasklist", ["/FI", `PID eq ${pid}`, "/FO", "CSV", "/NH"]);
+      let out = "";
+      check.stdout?.on("data", (d) => (out += d));
+      check.once("exit", () => resolve(out.includes(String(pid))));
+      check.once("error", () => resolve(false));
+    });
+  return (async () => {
+    while (Date.now() < deadline && (await pidAlive())) {
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  })();
+}
+
+/** 生产模式启动前清理上次异常残留的孤儿核心进程（如强杀 Electron 后遗留）。 */
+async function cleanupOrphanCores() {
+  if (process.platform !== "win32") return;
+  const exeName = path.basename(CORE_EXE);
+  const list = await new Promise((resolve) => {
+    const t = spawn("tasklist", ["/FI", `IMAGENAME eq ${exeName}`, "/FO", "CSV", "/NH"]);
+    let out = "";
+    t.stdout?.on("data", (d) => (out += d));
+    t.once("exit", () => resolve(out));
+    t.once("error", () => resolve(""));
+  });
+  const orphans = list.split("\n").filter((l) => l.includes(exeName)).length;
+  if (orphans === 0) return;
+  console.log(`[main] 检测到 ${orphans} 个残留核心进程（${exeName}），清理中...`);
+  await new Promise((resolve) => {
+    const k = spawn("taskkill", ["/IM", exeName, "/F"], { stdio: "ignore" });
+    k.once("exit", resolve);
+    k.once("error", resolve);
+  });
+}
+
+/**
  * 启动核心并等待握手。
  * 返回 Promise<{ok:true, port, token} | {ok:false, error}>，30 秒未握手视为失败。
  */
 function startCore() {
   if (coreProcess) return Promise.resolve({ ok: true, ...coreInfo });
+  starting = true;
   ensureCoreWorkspace();
   const cmd = isDev ? "python" : CORE_EXE;
   const args = isDev ? ["-m", "qqbot"] : [];
@@ -105,6 +167,7 @@ function startCore() {
     const done = (result) => {
       if (settled) return;
       settled = true;
+      starting = false;
       clearTimeout(timer);
       resolve(result);
     };
@@ -146,18 +209,11 @@ function startCore() {
   return handshake;
 }
 
-/** 停止核心并等待进程退出。 */
-function stopCore() {
-  return new Promise((resolve) => {
-    if (!coreProcess) {
-      resolve();
-      return;
-    }
-    intentionalKill = true;
-    const proc = coreProcess;
-    proc.once("exit", () => resolve());
-    proc.kill();
-  });
+/** 停止核心：按进程树杀死并确认退出（killCore 内部轮询，最长 5 秒）。 */
+async function stopCore() {
+  if (!coreProcess) return;
+  intentionalKill = true;
+  await killCore();
 }
 
 /** 核心进程退出：区分主动 kill / 退出中 / 崩溃。 */
@@ -188,7 +244,7 @@ function handleCrash(code) {
   setTrayState("error");
   console.error(`[main] 核心进程崩溃（code=${code}），1 分钟内第 ${crashCount} 次`);
 
-  if (crashCount <= 2 && !restarting) {
+  if (crashCount <= 2 && !restarting && !starting) {
     startCore(); // 自动重启，握手成功后自行广播 core-ready
   } else if (crashCount > 2) {
     notify("critical", APP_NAME, "核心连续崩溃，请检查配置");
@@ -364,9 +420,9 @@ function quitApp() {
 
 ipcMain.handle("get-core-info", () => coreInfo);
 
-/** 重启核心：kill 等退出后重新 spawn，握手成功广播 core-ready；重启期间防连点。 */
+/** 重启核心：按进程树杀掉旧核心并确认退出后重新 spawn；重启/启动期间防连点。 */
 ipcMain.handle("restart-core", async () => {
-  if (restarting) return { busy: true };
+  if (restarting || starting) return { busy: true };
   restarting = true;
   try {
     await stopCore();
@@ -459,18 +515,20 @@ if (!gotLock) {
 } else {
   app.on("second-instance", showWindow);
 
-  app.whenReady().then(() => {
+  app.whenReady().then(async () => {
+    // 仅生产模式清理孤儿核心：开发模式核心为 python.exe，进程名不同
+    if (!isDev) await cleanupOrphanCores();
     startCore();
     createWindow();
     createTray();
   });
 
-  app.on("before-quit", () => {
+  app.on("before-quit", (event) => {
     isQuitting = true;
-    if (coreProcess) {
-      coreProcess.kill();
-      coreProcess = null;
-    }
+    if (!coreProcess) return;
+    // 先按进程树杀掉核心并确认退出，再真正退出应用，避免遗留孤儿核心
+    event.preventDefault();
+    killCore().finally(() => app.quit());
   });
 
   // Windows：窗口关闭后保持托盘运行；仅在用户选择退出（isQuitting）时真正退出
