@@ -3,4 +3,5 @@ name = "reminder"
 version = "0.1.0"
 description = "示例插件：定时提醒"
 
+[permissions]
 require = ["reply", "active_message"]

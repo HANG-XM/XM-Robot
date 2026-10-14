@@ -15,7 +15,7 @@ from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from qqbot import __version__
-from qqbot.api import auth, routes_config, routes_plugins, routes_status
+from qqbot.api import auth, routes_about, routes_config, routes_plugins, routes_status, routes_storage
 from qqbot.framework.bus import EventBus
 from qqbot.framework.normalizer import MessageEvent
 from qqbot.logging import get_logger
@@ -53,6 +53,20 @@ class BearerTokenMiddleware:
         await self.app(scope, receive, send)
 
 
+class OriginLogMiddleware:
+    """记录 HTTP 请求的实际 Origin header（最外层，便于排查 CORS 问题）。"""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http":
+            origin = Headers(scope=scope).get("Origin")
+            if origin is not None:
+                log.info("HTTP {} {} Origin: {}", scope.get("method"), scope.get("path"), origin)
+        await self.app(scope, receive, send)
+
+
 def create_app(
     token: str,
     bus: EventBus | None = None,
@@ -60,6 +74,7 @@ def create_app(
     active_service=None,
     dispatcher=None,
     status_provider=None,
+    bot_status_provider=None,
 ) -> FastAPI:
     """创建 FastAPI 应用：全量 Bearer Token 鉴权 + 本地 CORS + WebSocket 推送。
 
@@ -77,14 +92,16 @@ def create_app(
 
     # 鉴权中间件先注册（内层），CORS 后注册（外层）：预检 OPTIONS 由 CORS 直接响应
     app.add_middleware(BearerTokenMiddleware)
-    # 允许 Electron 渲染层（file://）与本地开发调试（http://localhost:*）
+    # 允许 Electron 渲染层（file:// / null）与本地开发调试（http://localhost:* / http://127.0.0.1:*）
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["file://"],
-        allow_origin_regex=r"^http://localhost(:\d+)?$",
+        allow_origins=["file://", "null"],
+        allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    # Origin 日志中间件（最外层）：排查 CORS 时先看实际 Origin
+    app.add_middleware(OriginLogMiddleware)
 
     app.state.started_at = time.time()
     app.state.bus = bus
@@ -92,6 +109,7 @@ def create_app(
     app.state.active_service = active_service
     app.state.dispatcher = dispatcher
     app.state.status_provider = status_provider
+    app.state.bot_status_provider = bot_status_provider
 
     # 消息量统计（仪表盘数据源）
     stats = routes_status.StatsRecorder()
@@ -105,6 +123,8 @@ def create_app(
     app.include_router(routes_status.router)
     app.include_router(routes_config.router)
     app.include_router(routes_plugins.router)
+    app.include_router(routes_about.router)
+    app.include_router(routes_storage.router)
 
     @app.websocket("/ws/events")
     async def ws_events(websocket: WebSocket, token: str = Query(default="")) -> None:

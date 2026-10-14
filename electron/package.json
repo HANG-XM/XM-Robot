@@ -1,6 +1,6 @@
 {
   "name": "qqbot-desktop",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "QQ 机器人桌面壳（Electron + Vue3 + Naive UI）",
   "main": "main.js",
@@ -12,7 +12,7 @@
   },
   "build": {
     "appId": "com.yourname.qqbot",
-    "productName": "QQBot",
+    "productName": "小梦框架",
     "win": {
       "target": "nsis",
       "icon": "resources/icon.ico"
@@ -31,6 +31,18 @@
       {
         "from": "resources/tray.png",
         "to": "tray.png"
+      },
+      {
+        "from": "resources/tray-ok.png",
+        "to": "tray-ok.png"
+      },
+      {
+        "from": "resources/tray-warn.png",
+        "to": "tray-warn.png"
+      },
+      {
+        "from": "resources/tray-error.png",
+        "to": "tray-error.png"
       },
       {
         "from": "../core/plugins",

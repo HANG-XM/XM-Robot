@@ -31,7 +31,8 @@ def setup_logging(level: str = "INFO") -> None:
         _LOG_DIR / "qqbot-{time:YYYY-MM-DD}.log",
         level=level.upper(),
         rotation="00:00",  # 每天零点切换新文件
-        retention="14 days",  # 保留最近 14 天
+        retention="7 days",  # 保留最近 7 天
+        compression="zip",  # 旧日志压缩
         encoding="utf-8",
         format=_FORMAT,
     )

@@ -26,14 +26,15 @@ _WATCH_SUFFIXES = (".py", ".toml")
 class PluginManager:
     """插件管理器。"""
 
-    def __init__(self, plugins_dir: str, framework: Any = None) -> None:
-        self.plugins_dir = Path(plugins_dir)
+    def __init__(self, plugins_dir: str, framework: Any = None, watch_plugins: bool = True) -> None:
+        self.plugins_dir = Path(plugins_dir).resolve()
         # framework 由 app 组装完成后反注（加载插件时才使用）
         self.framework = framework
         self.command_registry = CommandRegistry()
         self.plugins: dict[str, Plugin] = {}
         self._enabled: dict[str, bool] = {}
         self._watch_task: asyncio.Task | None = None
+        self._watch_enabled = watch_plugins
 
     # ---------- 加载 ----------
 
@@ -127,7 +128,10 @@ class PluginManager:
     # ---------- 热重载监听 ----------
 
     async def start_watching(self) -> None:
-        """启动目录监听（开发模式：插件文件变化自动 reload）。"""
+        """启动目录监听（watch_plugins=true 时插件文件变化自动 reload）。"""
+        if not self._watch_enabled:
+            log.info("插件热重载监听已禁用（watch_plugins=false）")
+            return
         if self._watch_task is not None or not self.plugins_dir.is_dir():
             return
         self._watch_task = asyncio.create_task(self._watch_loop(), name="plugin-watcher")

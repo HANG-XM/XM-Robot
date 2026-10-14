@@ -4,6 +4,9 @@
 
 import { defineStore } from "pinia";
 import { get, initClient, resetClient } from "../api/client";
+import { reconnectAllWs } from "../api/ws";
+import { useLogsStore } from "./logs";
+import { useMessagesStore } from "./messages";
 
 export const useBotStore = defineStore("bot", {
   state: () => ({
@@ -28,12 +31,15 @@ export const useBotStore = defineStore("bot", {
       await this.fetchStats();
       this._timer = setInterval(() => this.fetchStats(), 5000);
 
-      window.qqbot.onCoreReady(() => {
+      // 核心重启/崩溃恢复后，重建连接、清空旧数据、恢复统计轮询
+      window.qqbot.onCoreReady(async () => {
         resetClient();
-        initClient().then(() => {
-          this.coreReady = true;
-          this.fetchStats();
-        });
+        await initClient();
+        this.coreReady = true;
+        useMessagesStore().list = [];
+        useLogsStore().list = [];
+        reconnectAllWs();
+        await this.fetchStats();
       });
     },
     async fetchStats() {

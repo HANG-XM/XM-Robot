@@ -1,10 +1,10 @@
 /**
- * Electron 主进程：拉起 Python 核心、主窗口、系统托盘、Windows 通知。
+ * 小梦框架 Electron 主进程：拉起 Python 核心、主窗口、系统托盘、通知。
  *
  * 与核心握手：核心启动后第一行 stdout 输出 {"port": <int>, "token": "<str>"}。
  */
 
-const { app, BrowserWindow, Tray, Menu, Notification, ipcMain } = require("electron");
+const { app, BrowserWindow, Tray, Menu, Notification, dialog, ipcMain, nativeImage, shell } = require("electron");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -12,24 +12,63 @@ const readline = require("node:readline");
 
 // ---------- 常量 ----------
 
+const APP_NAME = "小梦框架";
 const isDev = !app.isPackaged;
+
+// 固定 userData 路径，避免随 productName 漂移（必须在读取 userData 之前设置）
+app.setPath("userData", path.join(app.getPath("appData"), "XiaoMengFramework"));
+
 const CORE_DIR = path.resolve(__dirname, "..", "core");
 const CORE_EXE = path.join(process.resourcesPath || "", "qqbot-core.exe");
 // 生产模式：核心的工作目录（config/、data/、plugins/ 均相对 cwd）必须可写，
 // 安装目录（Program Files）只读，故指向 userData。
 const CORE_CWD = isDev ? CORE_DIR : app.getPath("userData");
-const TRAY_ICON = isDev
-  ? path.join(__dirname, "resources", "tray.png")
-  : path.join(process.resourcesPath, "tray.png");
 const DEV_URL = "http://127.0.0.1:5173";
+const CORE_HANDSHAKE_TIMEOUT = 30_000;
+
+const RES_DIR = isDev ? path.join(__dirname, "resources") : process.resourcesPath;
+const TRAY_ICONS = {
+  ok: path.join(RES_DIR, "tray-ok.png"), // 绿：连接正常
+  warn: path.join(RES_DIR, "tray-warn.png"), // 黄：连接中/断开
+  error: path.join(RES_DIR, "tray-error.png"), // 红：崩溃/未启动
+};
+
+const SETTINGS_PATH = path.join(app.getPath("userData"), "settings.json");
 
 // ---------- 运行状态 ----------
 
 let mainWindow = null;
 let tray = null;
+let trayState = "error";
 let coreProcess = null;
 let coreInfo = null; // { port, token }
 let isQuitting = false;
+let intentionalKill = false; // 用户/程序主动 kill，不计入崩溃
+let restarting = false;
+let crashCount = 0;
+let lastCrashAt = 0;
+
+// ---------- 设置（settings.json，存 userData） ----------
+
+function loadSettings() {
+  try {
+    return JSON.parse(fs.readFileSync(SETTINGS_PATH, "utf8"));
+  } catch {
+    return {};
+  }
+}
+
+function saveSettings(patch) {
+  const data = { ...loadSettings(), ...patch };
+  fs.mkdirSync(path.dirname(SETTINGS_PATH), { recursive: true });
+  fs.writeFileSync(SETTINGS_PATH, JSON.stringify(data, null, 2), "utf8");
+}
+
+/** 关闭行为："tray"(默认) | "quit" | "ask" */
+function getCloseAction() {
+  const v = loadSettings().close_action;
+  return ["tray", "quit", "ask"].includes(v) ? v : "tray";
+}
 
 // ---------- Python 核心生命周期 ----------
 
@@ -47,50 +86,135 @@ function ensureCoreWorkspace() {
   }
 }
 
+/**
+ * 启动核心并等待握手。
+ * 返回 Promise<{ok:true, port, token} | {ok:false, error}>，30 秒未握手视为失败。
+ */
 function startCore() {
-  if (coreProcess) return;
+  if (coreProcess) return Promise.resolve({ ok: true, ...coreInfo });
   ensureCoreWorkspace();
   const cmd = isDev ? "python" : CORE_EXE;
   const args = isDev ? ["-m", "qqbot"] : [];
   const options = { cwd: CORE_CWD };
 
+  setTrayState("warn");
   coreProcess = spawn(cmd, args, options);
-  coreProcess.on("error", (err) => {
-    notify("核心启动失败", String(err));
-    coreProcess = null;
-  });
-  coreProcess.on("exit", () => {
-    coreProcess = null;
-    coreInfo = null;
-    broadcast("core-exit", {});
-    updateTrayMenu();
+
+  const handshake = new Promise((resolve) => {
+    let settled = false;
+    const done = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(result);
+    };
+    const timer = setTimeout(() => {
+      done({ ok: false, error: "重启超时：30 秒未收到核心握手" });
+    }, CORE_HANDSHAKE_TIMEOUT);
+
+    coreProcess.on("error", (err) => {
+      notify("critical", APP_NAME, `核心启动失败：${err}`);
+      coreProcess = null;
+      coreInfo = null;
+      setTrayState("error");
+      updateTrayMenu();
+      done({ ok: false, error: String(err) });
+    });
+
+    // 第一行 stdout 为握手 JSON；解析后广播给渲染进程
+    const rl = readline.createInterface({ input: coreProcess.stdout });
+    rl.once("line", (line) => {
+      rl.close();
+      try {
+        coreInfo = JSON.parse(line);
+      } catch {
+        notify("critical", APP_NAME, "核心握手失败：无法解析核心输出的端口/token");
+        done({ ok: false, error: "无法解析核心握手信息" });
+        return;
+      }
+      broadcast("core-ready", coreInfo);
+      updateTrayMenu();
+      pollBotStatus(coreInfo);
+      done({ ok: true, ...coreInfo });
+    });
   });
 
-  // 第一行 stdout 为握手 JSON；解析后广播给渲染进程
-  const rl = readline.createInterface({ input: coreProcess.stdout });
-  rl.once("line", (line) => {
-    rl.close();
-    try {
-      coreInfo = JSON.parse(line);
-    } catch {
-      notify("核心握手失败", "无法解析核心输出的端口/token");
-      return;
-    }
-    broadcast("core-ready", coreInfo);
-    updateTrayMenu();
-  });
+  coreProcess.on("exit", (code) => onCoreExit(code));
   // 核心日志走 stderr，直接透传到主进程控制台便于排查
   coreProcess.stderr.on("data", (chunk) => process.stderr.write(chunk));
+  updateTrayMenu();
+  return handshake;
 }
 
+/** 停止核心并等待进程退出。 */
 function stopCore() {
-  if (!coreProcess) return;
-  const proc = coreProcess;
+  return new Promise((resolve) => {
+    if (!coreProcess) {
+      resolve();
+      return;
+    }
+    intentionalKill = true;
+    const proc = coreProcess;
+    proc.once("exit", () => resolve());
+    proc.kill();
+  });
+}
+
+/** 核心进程退出：区分主动 kill / 退出中 / 崩溃。 */
+function onCoreExit(code) {
   coreProcess = null;
   coreInfo = null;
-  proc.kill();
   broadcast("core-exit", {});
   updateTrayMenu();
+
+  if (isQuitting || intentionalKill) {
+    intentionalKill = false;
+    if (!isQuitting) setTrayState("error");
+    return;
+  }
+  if (code !== 0) {
+    handleCrash(code);
+  } else {
+    setTrayState("error");
+  }
+}
+
+/** 崩溃处理：1 分钟内前 2 次自动重启，第 3 次停止并通知。 */
+function handleCrash(code) {
+  const now = Date.now();
+  if (now - lastCrashAt > 60_000) crashCount = 0;
+  lastCrashAt = now;
+  crashCount += 1;
+  setTrayState("error");
+  console.error(`[main] 核心进程崩溃（code=${code}），1 分钟内第 ${crashCount} 次`);
+
+  if (crashCount <= 2 && !restarting) {
+    startCore(); // 自动重启，握手成功后自行广播 core-ready
+  } else if (crashCount > 2) {
+    notify("critical", APP_NAME, "核心连续崩溃，请检查配置");
+  }
+}
+
+/** core-ready 后 3 秒内轮询 /api/status：connected 置绿，否则保持黄。 */
+async function pollBotStatus(info) {
+  const deadline = Date.now() + 3000;
+  while (Date.now() < deadline) {
+    if (coreInfo !== info) return; // 已重启/停止，放弃旧轮询
+    try {
+      const res = await fetch(`http://127.0.0.1:${info.port}/api/status`, {
+        headers: { Authorization: `Bearer ${info.token}` },
+      });
+      const data = await res.json();
+      if (data.bot === "connected") {
+        setTrayState("ok");
+        return;
+      }
+    } catch {
+      // 核心尚未就绪，继续等
+    }
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  // 3 秒内未 connected：保持黄（未配置/连接中）
 }
 
 // ---------- 窗口 ----------
@@ -101,7 +225,7 @@ function createWindow() {
     height: 900,
     minWidth: 1000,
     minHeight: 700,
-    title: "QQBot 桌面管理台",
+    title: APP_NAME,
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
@@ -116,16 +240,49 @@ function createWindow() {
     mainWindow.loadFile(path.join(__dirname, "renderer", "dist", "index.html"));
   }
 
-  // 关闭窗口不退出，最小化到托盘
   mainWindow.on("close", (event) => {
-    if (!isQuitting) {
+    if (isQuitting) return;
+    const action = getCloseAction();
+    if (action === "tray") {
       event.preventDefault();
       mainWindow.hide();
+    } else if (action === "ask") {
+      event.preventDefault();
+      askCloseAction();
+    }
+    // action === "quit"：放行关闭，并标记退出（window-all-closed 中据此真正退出）
+    if (action === "quit") {
+      isQuitting = true;
     }
   });
   mainWindow.on("closed", () => {
     mainWindow = null;
   });
+}
+
+/** 关闭行为为 "ask" 时弹原生对话框，支持"记住我的选择"。 */
+async function askCloseAction() {
+  if (!mainWindow) return;
+  const { response, checkboxChecked } = await dialog.showMessageBox(mainWindow, {
+    type: "question",
+    buttons: ["最小化到托盘", "退出", "取消"],
+    defaultId: 0,
+    cancelId: 2,
+    title: APP_NAME,
+    message: "关闭小梦框架窗口？",
+    detail: "最小化到托盘后核心将继续运行；退出将同时停止核心。",
+    checkboxLabel: "记住我的选择",
+    checkboxChecked: false,
+    noLink: true,
+  });
+  if (response === 0) {
+    if (checkboxChecked) saveSettings({ close_action: "tray" });
+    mainWindow.hide();
+  } else if (response === 1) {
+    if (checkboxChecked) saveSettings({ close_action: "quit" });
+    quitApp();
+  }
+  // response === 2：取消，什么都不做
 }
 
 function showWindow() {
@@ -140,10 +297,15 @@ function showWindow() {
 // ---------- 托盘 ----------
 
 function createTray() {
-  tray = new Tray(TRAY_ICON);
-  tray.setToolTip("QQBot 桌面管理台");
+  tray = new Tray(nativeImage.createFromPath(TRAY_ICONS[trayState]));
+  tray.setToolTip(APP_NAME);
   tray.on("double-click", showWindow);
   updateTrayMenu();
+}
+
+function setTrayState(state) {
+  trayState = state;
+  if (tray) tray.setImage(nativeImage.createFromPath(TRAY_ICONS[state]));
 }
 
 function updateTrayMenu() {
@@ -163,9 +325,26 @@ function updateTrayMenu() {
 
 // ---------- 通知 ----------
 
-function notify(title, body) {
-  if (!Notification.isSupported()) return;
-  new Notification({ title, body: String(body || "") }).show();
+// 同类 critical 通知 5 分钟内只弹一次
+const CRITICAL_DEDUP_MS = 5 * 60 * 1000;
+const lastCriticalAt = new Map();
+
+/**
+ * 通知分级：
+ * - critical：弹 Windows 系统通知（同类 5 分钟去重）
+ * - warn / info：仅广播给渲染进程 UI 内提示
+ */
+function notify(level, title, body) {
+  const payload = { level, title, body: String(body || "") };
+  if (level === "critical") {
+    const now = Date.now();
+    if (now - (lastCriticalAt.get(title) || 0) < CRITICAL_DEDUP_MS) return;
+    lastCriticalAt.set(title, now);
+    if (Notification.isSupported()) {
+      new Notification({ title, body: payload.body }).show();
+    }
+  }
+  broadcast("notify", payload);
 }
 
 function broadcast(channel, payload) {
@@ -184,16 +363,93 @@ function quitApp() {
 // ---------- IPC ----------
 
 ipcMain.handle("get-core-info", () => coreInfo);
-// 重启核心：先停后起，握手完成后会自动广播 core-ready
-ipcMain.handle("restart-core", () => {
-  stopCore();
-  startCore();
+
+/** 重启核心：kill 等退出后重新 spawn，握手成功广播 core-ready；重启期间防连点。 */
+ipcMain.handle("restart-core", async () => {
+  if (restarting) return { busy: true };
+  restarting = true;
+  try {
+    await stopCore();
+    return await startCore();
+  } finally {
+    restarting = false;
+  }
 });
+
+ipcMain.handle("get-close-action", () => getCloseAction());
+ipcMain.handle("set-close-action", (_e, value) => {
+  if (!["tray", "quit", "ask"].includes(value)) return { ok: false, error: "非法的关闭行为" };
+  saveSettings({ close_action: value });
+  return { ok: true };
+});
+
 ipcMain.on("core-notify", (_event, payload) => {
-  notify(payload?.title || "QQBot", payload?.detail || payload?.body || "");
+  notify(payload?.level || "warn", payload?.title || APP_NAME, payload?.detail || payload?.body || "");
 });
-ipcMain.on("minimize-to-tray", () => mainWindow?.hide());
 ipcMain.on("quit-app", quitApp);
+
+// ---------- 配置导入导出 / userData ----------
+
+/** 核心未就绪（无握手信息）时返回错误，避免拿着空 token 打请求。 */
+function coreNotReady() {
+  return { ok: false, error: "核心未就绪" };
+}
+
+/** 导出配置：弹保存对话框，从核心拉取 TOML 文本写入所选路径。 */
+ipcMain.handle("export-config", async () => {
+  if (!coreInfo) return coreNotReady();
+  const win = BrowserWindow.getFocusedWindow() || mainWindow;
+  const { canceled, filePath } = await dialog.showSaveDialog(win, {
+    title: "导出配置",
+    defaultPath: "config.toml",
+    filters: [{ name: "TOML 配置", extensions: ["toml"] }],
+  });
+  if (canceled || !filePath) return { ok: false, cancelled: true };
+  try {
+    const res = await fetch(`http://127.0.0.1:${coreInfo.port}/api/config/export`, {
+      headers: { Authorization: `Bearer ${coreInfo.token}` },
+    });
+    if (!res.ok) return { ok: false, error: `核心返回 ${res.status}` };
+    const content = await res.text();
+    fs.writeFileSync(filePath, content, "utf8");
+    return { ok: true, path: filePath };
+  } catch (err) {
+    return { ok: false, error: String(err) };
+  }
+});
+
+/** 导入配置：弹打开对话框读取 TOML，POST 到核心校验并覆盖。 */
+ipcMain.handle("import-config", async () => {
+  if (!coreInfo) return coreNotReady();
+  const win = BrowserWindow.getFocusedWindow() || mainWindow;
+  const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+    title: "导入配置",
+    filters: [{ name: "TOML 配置", extensions: ["toml"] }],
+    properties: ["openFile"],
+  });
+  if (canceled || filePaths.length === 0) return { ok: false, cancelled: true };
+  try {
+    const content = fs.readFileSync(filePaths[0], "utf8");
+    const res = await fetch(`http://127.0.0.1:${coreInfo.port}/api/config/import`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${coreInfo.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ content }),
+    });
+    return await res.json(); // 透传核心响应：{ok:true,need_restart:true} 或 {ok:false,error}
+  } catch (err) {
+    return { ok: false, error: String(err) };
+  }
+});
+
+/** 打开 userData 目录（配置、日志、数据所在目录）。 */
+ipcMain.handle("open-userdata", async () => {
+  const result = await shell.openPath(app.getPath("userData"));
+  // openPath 返回空串表示成功，否则为错误信息
+  return result ? { ok: false, error: result } : { ok: true };
+});
 
 // ---------- 应用入口 ----------
 
@@ -217,6 +473,8 @@ if (!gotLock) {
     }
   });
 
-  // Windows：所有窗口关闭时保持托盘运行，不退出
-  app.on("window-all-closed", () => {});
+  // Windows：窗口关闭后保持托盘运行；仅在用户选择退出（isQuitting）时真正退出
+  app.on("window-all-closed", () => {
+    if (isQuitting) app.quit();
+  });
 }

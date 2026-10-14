@@ -3,4 +3,5 @@ name = "echo"
 version = "0.1.0"
 description = "示例插件：复读用户消息"
 
+[permissions]
 require = ["reply"]

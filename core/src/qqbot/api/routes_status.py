@@ -4,6 +4,7 @@ import time
 from collections import deque
 
 from fastapi import APIRouter, Depends, Request
+from pydantic import BaseModel
 
 from qqbot.api import auth
 
@@ -38,9 +39,56 @@ class StatsRecorder:
 
 @router.get("/api/status")
 async def get_status(request: Request) -> dict:
-    """返回服务运行状态与运行时长（秒）。"""
+    """返回服务运行状态、运行时长与 Bot 连接状态。"""
     started_at: float = request.app.state.started_at
-    return {"status": "ok", "uptime": round(time.time() - started_at, 2)}
+    bot_status_provider = getattr(request.app.state, "bot_status_provider", None)
+    bot_info = bot_status_provider() if callable(bot_status_provider) else {"bot": "not_configured", "bot_name": None}
+    return {
+        "status": "ok",
+        "uptime": round(time.time() - started_at, 2),
+        "bot": bot_info["bot"],
+        "bot_name": bot_info["bot_name"],
+    }
+
+
+class TestConnectionBody(BaseModel):
+    appid: str
+    secret: str
+    intents: bool = True
+
+
+@router.post("/api/test-connection")
+async def test_connection(body: TestConnectionBody) -> dict:
+    """用临时凭据测试与 QQ 平台的连通性，不修改现有配置。"""
+    import asyncio
+
+    import aiohttp
+
+    timeout = aiohttp.ClientTimeout(total=10)
+    try:
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            # 1. 获取 access_token
+            async with session.post(
+                "https://api.bot.qq.com/app/getAppAccessToken",
+                json={"appId": body.appid, "clientSecret": body.secret},
+            ) as resp:
+                token_data = await resp.json()
+                if resp.status != 200 or "access_token" not in token_data:
+                    return {"ok": False, "error": token_data.get("message", "获取 access_token 失败")}
+
+            access_token = token_data["access_token"]
+            headers = {"Authorization": f"QQBot {access_token}"}
+
+            # 2. 获取机器人信息
+            async with session.get("https://api.bot.qq.com/users/@me", headers=headers) as resp:
+                me_data = await resp.json()
+                if resp.status != 200:
+                    return {"ok": False, "error": me_data.get("message", "获取机器人信息失败")}
+                return {"ok": True, "bot_name": me_data.get("username") or me_data.get("id", "")}
+    except asyncio.TimeoutError:
+        return {"ok": False, "error": "连接超时（10 秒）"}
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
 
 
 @router.get("/api/stats")

@@ -6,7 +6,7 @@
 
 from pathlib import Path
 
-from pydantic import SecretStr
+from pydantic import BaseModel, SecretStr
 from pydantic_settings import (
     BaseSettings,
     PydanticBaseSettingsSource,
@@ -15,6 +15,14 @@ from pydantic_settings import (
 )
 
 CONFIG_PATH = Path("config/config.toml")
+
+
+class NoPrefixConfig(BaseModel):
+    """无前缀命令的触发规则。"""
+
+    private: bool = True
+    group_at: bool = True
+    group_all: bool = False
 
 
 class Settings(BaseSettings):
@@ -36,11 +44,14 @@ class Settings(BaseSettings):
     intents: bool = True
     command_prefix: str = "/"
     superusers: list[int] = []
+    no_prefix: NoPrefixConfig = NoPrefixConfig()
 
     # 运行时
     db_path: str = "data/bot.db"
     log_level: str = "INFO"
     plugins_dir: str = "plugins"
+    # 插件热重载监听（生产默认关闭，修改后需重启核心生效）
+    watch_plugins: bool = False
 
     @classmethod
     def settings_customise_sources(

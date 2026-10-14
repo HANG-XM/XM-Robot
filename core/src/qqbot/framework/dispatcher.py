@@ -41,9 +41,12 @@ class Dispatcher:
         # b. 发布到总线（WebSocket 推送器订阅 message.received）
         await self.bus.publish("message.received", event)
 
-        # c. 解析命令并查找
+        # c. 按规则判断是否尝试匹配命令
         if self.plugin_manager is None or self.settings is None:
             return None
+        if not self._should_match_command(event):
+            return None
+
         parsed = parse(event.content, self.settings.command_prefix)
         if parsed is None:
             return None
@@ -91,3 +94,22 @@ class Dispatcher:
                 "detail": f"{cmd.plugin_name}/{name}: {e!r}",
             })
         return cmd.name
+
+    def _should_match_command(self, event: MessageEvent) -> bool:
+        """根据 command_prefix 与 no_prefix 配置判断是否尝试匹配命令。"""
+        prefix = self.settings.command_prefix
+        # 有前缀：始终尝试匹配（parser 会过滤非前缀消息）
+        if prefix:
+            return True
+
+        no_prefix = self.settings.no_prefix
+        # 私聊
+        if event.message_scene == "c2c":
+            return no_prefix.private
+
+        # 群聊
+        if event.event_type == "GROUP_AT_MESSAGE_CREATE":
+            return no_prefix.group_at
+        if event.event_type == "GROUP_MESSAGE_CREATE":
+            return no_prefix.group_all
+        return False

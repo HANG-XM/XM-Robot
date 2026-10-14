@@ -72,3 +72,16 @@ class AuditLog(SQLModel, table=True):
     target_id: str | None = None
     detail: str = ""  # JSON 文本
     created_at: int = Field(default_factory=_now)
+
+
+class Message(SQLModel, table=True):
+    """消息记录表：供存储清理 API 使用。"""
+
+    __tablename__ = "messages"
+
+    id: int | None = Field(default=None, primary_key=True)
+    msg_id: str | None = None
+    user_openid: str | None = None
+    group_openid: str | None = None
+    content: str = ""
+    created_at: int = Field(default_factory=_now)

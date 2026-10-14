@@ -10,10 +10,31 @@ const showConfig = ref(false);
 const configTarget = ref("");
 const configText = ref("");
 
+const PERMISSION_TAG_TYPE = {
+  reply: "info", // 蓝
+  active_message: "warning", // 橙（高权限）
+  wakeup: "success", // 紫/绿
+};
+
 const columns = [
   { title: "名称", key: "name" },
   { title: "版本", key: "version" },
   { title: "描述", key: "description" },
+  {
+    title: "权限",
+    key: "permissions",
+    render: (row) => {
+      const perms = row.permissions || [];
+      if (perms.length === 0) {
+        return h(NTag, { size: "small", type: "default" }, () => "无特殊权限");
+      }
+      return h(
+        NSpace,
+        { size: 4 },
+        () => perms.map((p) => h(NTag, { size: "small", type: PERMISSION_TAG_TYPE[p] || "default" }, () => p))
+      );
+    },
+  },
   {
     title: "状态",
     key: "enabled",

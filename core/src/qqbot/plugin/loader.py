@@ -37,8 +37,8 @@ def load_plugin(
     data = tomllib.loads(toml_path.read_text(encoding="utf-8"))
     meta = data.get("plugin", {})
     name = meta.get("name") or plugin_dir.name
-    # require 支持写在 [plugin] 段内或顶层
-    permissions = list(meta.get("require") or data.get("require") or [])
+    # 权限声明在 [permissions] 段：require = [...]
+    permissions = list(data.get("permissions", {}).get("require") or [])
     config_defaults = dict(data.get("config", {}))
 
     module = _load_module(name, main_path)

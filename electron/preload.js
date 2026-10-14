@@ -9,14 +9,22 @@ contextBridge.exposeInMainWorld("qqbot", {
   getCoreInfo: () => ipcRenderer.invoke("get-core-info"),
   /** 核心就绪回调（核心每次启动/重启后触发） */
   onCoreReady: (cb) => ipcRenderer.on("core-ready", (_e, info) => cb(info)),
-  /** 主进程通知回调（预留：主->渲染方向通知） */
+  /** 主进程通知回调（含分级：payload = { level, title, body }） */
   onNotification: (cb) => ipcRenderer.on("notify", (_e, payload) => cb(payload)),
-  /** 渲染进程请求主进程弹 Windows 通知 */
+  /** 渲染进程请求主进程转发通知（critical 弹系统通知，其余 UI 内提示） */
   sendNotify: (payload) => ipcRenderer.send("core-notify", payload),
-  /** 最小化到托盘 */
-  minimizeToTray: () => ipcRenderer.send("minimize-to-tray"),
-  /** 重启核心（配置变更后由引导页/设置页触发） */
+  /** 重启核心；重启期间重复调用返回 { busy: true } */
   restartCore: () => ipcRenderer.invoke("restart-core"),
+  /** 读取关闭行为："tray" | "quit" | "ask" */
+  getCloseAction: () => ipcRenderer.invoke("get-close-action"),
+  /** 设置关闭行为 */
+  setCloseAction: (value) => ipcRenderer.invoke("set-close-action", value),
   /** 退出应用（同时终止 Python 核心） */
   quit: () => ipcRenderer.send("quit-app"),
+  /** 导出配置：弹保存对话框，从核心拉取并写入所选路径 */
+  exportConfig: () => ipcRenderer.invoke("export-config"),
+  /** 导入配置：弹打开对话框，POST 到核心校验并覆盖 */
+  importConfig: () => ipcRenderer.invoke("import-config"),
+  /** 在资源管理器中打开 userData 目录 */
+  openUserData: () => ipcRenderer.invoke("open-userdata"),
 });

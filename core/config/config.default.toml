@@ -15,3 +15,11 @@ superusers = []
 db_path = "data/bot.db"
 log_level = "INFO"
 plugins_dir = "plugins"
+# 插件热重载监听（生产默认关闭，修改后需重启核心生效）
+watch_plugins = false
+
+# 无前缀命令触发规则（command_prefix 为空时生效）
+[no_prefix]
+private = true
+group_at = true
+group_all = false

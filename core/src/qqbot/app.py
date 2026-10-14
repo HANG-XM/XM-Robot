@@ -54,6 +54,9 @@ class QQBotApp:
         self._client_task: asyncio.Task | None = None
         self.token: str = ""
         self._server: uvicorn.Server | None = None
+        # Bot 连接状态：not_configured / connecting / connected / disconnected
+        self._bot_status = "not_configured"
+        self._bot_name: str | None = None
 
     async def run(self) -> None:
         """启动核心并阻塞运行，直到收到退出信号（Ctrl+C 等）。"""
@@ -66,6 +69,7 @@ class QQBotApp:
             active_service=self.active_service,
             dispatcher=self.dispatcher,
             status_provider=self._bot_online,
+            bot_status_provider=self._get_bot_status,
         )
         init_db(self.settings.db_path)
         self.reply_manager.start()
@@ -76,6 +80,14 @@ class QQBotApp:
         # 主动消息关键事件通知（额度耗尽/权限拒绝）
         if self.active_service is not None:
             self.active_service.set_bus(self.bus)
+
+        # 订阅 Bot 状态变更，维护 _bot_status / _bot_name
+        async def _on_status_changed(payload: dict) -> None:
+            if payload.get("status") == "ready":
+                self._bot_status = "connected"
+                self._bot_name = payload.get("bot_name")
+
+        self.bus.subscribe("status.changed", _on_status_changed)
 
         # 插件系统：加载全部插件并启动热重载监听（数据库就绪后，插件可用 KV）
         if self.plugin_manager is not None:
@@ -98,7 +110,11 @@ class QQBotApp:
         log.info("API 服务已就绪：127.0.0.1:{}", port)
 
         # 2. QQ 客户端（与 Web 服务并行）
-        await self._start_qq_client()
+        if self.settings.appid and self.settings.secret.get_secret_value():
+            await self._start_qq_client()
+        else:
+            self._bot_status = "not_configured"
+            log.info("核心已启动（未配置），等待用户填写 appid/secret")
 
         # 3. 阻塞运行直至退出信号（uvicorn 内部处理 SIGINT/SIGTERM）
         await server_task
@@ -109,9 +125,6 @@ class QQBotApp:
         """创建并启动 QQ 客户端任务，注入 BotAPI 到发送器。"""
         appid = self.settings.appid
         secret = self.settings.secret.get_secret_value()
-        if not appid or not secret:
-            log.warning("未配置 appid/secret，跳过 QQ 客户端启动（仅运行 Web 服务）")
-            return
 
         # intents=true：订阅群聊/C2C 事件（GROUP_AND_C2C_EVENT）
         intents = Intents(public_messages=True) if self.settings.intents else Intents.none()
@@ -130,6 +143,7 @@ class QQBotApp:
         if self.rich_media is not None:
             self.rich_media.set_api(self.client.api)
 
+        self._bot_status = "connecting"
         self._client_task = asyncio.create_task(
             self.client.start(appid, secret), name="qq-client"
         )
@@ -142,13 +156,22 @@ class QQBotApp:
             return False
         return not self._client_task.done()
 
+    def _get_bot_status(self) -> dict:
+        """返回 Bot 连接状态与名称（供 /api/status）。"""
+        return {
+            "bot": self._bot_status,
+            "bot_name": self._bot_name,
+        }
+
     def _on_client_done(self, task: asyncio.Task) -> None:
         if task.cancelled():
             return
         exc = task.exception()
         if exc is not None:
+            self._bot_status = "disconnected"
             log.error("QQ 客户端异常退出：{!r}（请检查 appid/secret 与网络）", exc)
         else:
+            self._bot_status = "disconnected"
             log.info("QQ 客户端已停止")
 
     async def _shutdown(self) -> None:

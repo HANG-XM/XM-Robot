@@ -30,7 +30,7 @@ def main() -> None:
     sender = MessageSender(api=None, reply_manager=reply_manager)
     active_service = ActiveMessageService(api=None, storage=storage_db)
     rich_media = RichMediaService(api=None)
-    plugin_manager = PluginManager(plugins_dir=settings.plugins_dir)
+    plugin_manager = PluginManager(plugins_dir=settings.plugins_dir, watch_plugins=settings.watch_plugins)
     dispatcher = Dispatcher(
         bus=bus,
         reply_manager=reply_manager,

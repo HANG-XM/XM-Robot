@@ -26,8 +26,8 @@ QQBot Setup *.exe
 
 # 运行时数据（关键：绝不提交）
 data/
-config/config.toml
-config/.env
+**/config/config.toml
+**/config/.env
 *.db
 *.db-journal
 *.log
@@ -46,3 +46,4 @@ desktop.ini
 
 /QQBot/
 /QQBot.exe
+/qqbot-desktop/
