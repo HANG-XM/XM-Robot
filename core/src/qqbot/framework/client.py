@@ -3,6 +3,20 @@
 import botpy
 from botpy.http import Route
 
+from qqbot.framework.events import (
+    EVENT_C2C_MSG_RECEIVE,
+    EVENT_C2C_MSG_REJECT,
+    EVENT_FRIEND_ADD,
+    EVENT_FRIEND_DEL,
+    EVENT_GROUP_ADD_ROBOT,
+    EVENT_GROUP_DEL_ROBOT,
+    EVENT_GROUP_JOIN_REQUEST,
+    EVENT_GROUP_MEMBER_ADD,
+    EVENT_GROUP_MEMBER_QUIT,
+    EVENT_GROUP_MSG_RECEIVE,
+    EVENT_GROUP_MSG_REJECT,
+    BotEventNormalizer,
+)
 from qqbot.framework.normalizer import EventNormalizer
 from qqbot.logging import get_logger
 
@@ -56,3 +70,74 @@ class QQBotClient(botpy.Client):
             message.group_openid, message.id, (message.content or "")[:50],
         )
         await self.dispatcher.dispatch(EventNormalizer.from_group(message))
+
+    # ---------- 群 / 好友管理事件（Intents.public_messages） ----------
+
+    async def on_group_add_robot(self, event):
+        await self._dispatch_bot_event(
+            EVENT_GROUP_ADD_ROBOT, BotEventNormalizer.from_group_manage(event, EVENT_GROUP_ADD_ROBOT)
+        )
+
+    async def on_group_del_robot(self, event):
+        await self._dispatch_bot_event(
+            EVENT_GROUP_DEL_ROBOT, BotEventNormalizer.from_group_manage(event, EVENT_GROUP_DEL_ROBOT)
+        )
+
+    async def on_group_msg_receive(self, event):
+        await self._dispatch_bot_event(
+            EVENT_GROUP_MSG_RECEIVE,
+            BotEventNormalizer.from_group_manage(event, EVENT_GROUP_MSG_RECEIVE),
+        )
+
+    async def on_group_msg_reject(self, event):
+        await self._dispatch_bot_event(
+            EVENT_GROUP_MSG_REJECT,
+            BotEventNormalizer.from_group_manage(event, EVENT_GROUP_MSG_REJECT),
+        )
+
+    async def on_group_join_request(self, event):
+        await self._dispatch_bot_event(
+            EVENT_GROUP_JOIN_REQUEST, BotEventNormalizer.from_join_request(event)
+        )
+
+    async def on_friend_add(self, event):
+        await self._dispatch_bot_event(
+            EVENT_FRIEND_ADD, BotEventNormalizer.from_c2c_manage(event, EVENT_FRIEND_ADD)
+        )
+
+    async def on_friend_del(self, event):
+        await self._dispatch_bot_event(
+            EVENT_FRIEND_DEL, BotEventNormalizer.from_c2c_manage(event, EVENT_FRIEND_DEL)
+        )
+
+    async def on_c2c_msg_receive(self, event):
+        await self._dispatch_bot_event(
+            EVENT_C2C_MSG_RECEIVE, BotEventNormalizer.from_c2c_manage(event, EVENT_C2C_MSG_RECEIVE)
+        )
+
+    async def on_c2c_msg_reject(self, event):
+        await self._dispatch_bot_event(
+            EVENT_C2C_MSG_REJECT, BotEventNormalizer.from_c2c_manage(event, EVENT_C2C_MSG_REJECT)
+        )
+
+    # ---------- 群成员进出（Intents.group_member_event） ----------
+
+    async def on_group_member_add(self, event):
+        await self._dispatch_bot_event(
+            EVENT_GROUP_MEMBER_ADD,
+            BotEventNormalizer.from_group_member(event, EVENT_GROUP_MEMBER_ADD),
+        )
+
+    async def on_group_member_quit(self, event):
+        await self._dispatch_bot_event(
+            EVENT_GROUP_MEMBER_QUIT,
+            BotEventNormalizer.from_group_member(event, EVENT_GROUP_MEMBER_QUIT),
+        )
+
+    async def _dispatch_bot_event(self, event_type: str, bot_event) -> None:
+        """统一出口：记录一行日志后交 Dispatcher。"""
+        log.info(
+            "收到事件：{} 群={} 用户={}",
+            event_type, bot_event.group_openid, bot_event.user_openid,
+        )
+        await self.dispatcher.dispatch_event(bot_event)

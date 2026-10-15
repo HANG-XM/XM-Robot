@@ -8,6 +8,7 @@
 import asyncio
 import json
 import sys
+from collections import defaultdict
 from contextlib import suppress
 from pathlib import Path
 from typing import Any
@@ -19,7 +20,13 @@ from qqbot.command.registry import CommandRegistry
 from qqbot.framework.notify import publish_notify
 from qqbot.logging import get_logger
 from qqbot.plugin import Plugin
-from qqbot.plugin.loader import _register_commands, load_plugin, unload_module
+from qqbot.plugin.loader import (
+    EventHandler,
+    _register_commands,
+    collect_event_handlers,
+    load_plugin,
+    unload_module,
+)
 from qqbot.storage import db as storage_db
 from qqbot.storage import models as storage_models
 
@@ -39,6 +46,10 @@ class PluginManager:
         self.command_registry = CommandRegistry()
         self.plugins: dict[str, Plugin] = {}
         self._enabled: dict[str, bool] = {}
+        # 事件名 -> 订阅了该事件的处理器（由 loader 扫描 @on_event 得到）
+        self._event_handlers: dict[str, list[EventHandler]] = defaultdict(list)
+        # 插件名 -> 它注册的全部事件处理器（卸载/重载时整组摘掉）
+        self._plugin_events: dict[str, list[EventHandler]] = defaultdict(list)
         # 插件名 -> 实际目录（目录名可与 plugin.toml 的 name 不同）
         self.plugin_dirs: dict[str, Path] = {}
         # 插件名 -> plugin.toml [config] 默认值（KV 合并前的基线）
@@ -58,19 +69,33 @@ class PluginManager:
                 await self._load_one(child)
 
     async def _load_one(self, plugin_dir: Path) -> Plugin | None:
+        # a. 加载（读 toml / 导入模块 / 注册命令）
         try:
             plugin = load_plugin(plugin_dir, self.framework, self.command_registry)
-            self._config_defaults[plugin.name] = dict(plugin.config or {})
-            self._apply_kv_config(plugin)
-            self.plugins[plugin.name] = plugin
-            self.plugin_dirs[plugin.name] = plugin_dir
-            self._enabled.setdefault(plugin.name, True)
-            await plugin.on_load(self.framework)
-            return plugin
         except Exception:
             # 插件异常不崩溃主进程
             log.exception("插件加载失败：{}（已跳过，不影响其他插件）", plugin_dir.name)
             return None
+
+        # b. 合并配置（KV 覆盖 toml 默认）——必须在 on_load 之前，插件 on_load 里要读 self.config
+        self._config_defaults[plugin.name] = dict(plugin.config or {})
+        self._apply_kv_config(plugin)
+
+        # c. on_load 失败：把刚注册的命令与模块全部摘掉，不留在插件列表里
+        try:
+            await plugin.on_load(self.framework)
+        except Exception:
+            self._config_defaults.pop(plugin.name, None)
+            self.command_registry.unregister_plugin(plugin.name)
+            unload_module(plugin.name)
+            log.exception("插件 on_load 失败：{}（已回滚，不影响其他插件）", plugin_dir.name)
+            return None
+
+        self.plugins[plugin.name] = plugin
+        self.plugin_dirs[plugin.name] = plugin_dir
+        self._enabled.setdefault(plugin.name, True)
+        self._bind_events(plugin)
+        return plugin
 
     async def unload_all(self) -> None:
         """卸载全部插件（核心退出时调用）。"""
@@ -78,11 +103,40 @@ class PluginManager:
             with suppress(Exception):
                 await plugin.on_unload()
             self.command_registry.unregister_plugin(name)
+            self.unbind_events(name)
             unload_module(name)
         self.plugins.clear()
         self._enabled.clear()
         self.plugin_dirs.clear()
         self._config_defaults.clear()
+
+    # ---------- 事件订阅 ----------
+
+    def _bind_events(self, plugin: Plugin) -> None:
+        """把插件声明的事件处理器登记到事件表。"""
+        self.unbind_events(plugin.name)
+        handlers = collect_event_handlers(plugin, plugin.name)
+        if not handlers:
+            return
+        self._plugin_events[plugin.name] = handlers
+        for h in handlers:
+            self._event_handlers[h.event].append(h)
+
+    def unbind_events(self, name: str) -> None:
+        """摘掉某个插件的全部事件订阅（卸载 / 重载前调用）。"""
+        for h in self._plugin_events.pop(name, []):
+            bucket = self._event_handlers.get(h.event)
+            if not bucket:
+                continue
+            self._event_handlers[h.event] = [
+                x for x in bucket if not (x.plugin_name == h.plugin_name and x.handler == h.handler)
+            ]
+            if not self._event_handlers[h.event]:
+                self._event_handlers.pop(h.event, None)
+
+    def find_event_handlers(self, event_type: str) -> list[EventHandler]:
+        """返回订阅了该事件的处理器（调用方负责判断插件是否启用）。"""
+        return list(self._event_handlers.get(event_type, ()))
 
     # ---------- 配置（KV 覆盖 toml 默认） ----------
 
@@ -148,20 +202,22 @@ class PluginManager:
             return {"ok": False, "error": f"插件目录不存在：{plugin_dir}"}
         old = self.plugins[name]
         enabled = self._enabled.get(name, True)
-        # 先注销旧插件占用的全部命令：load_plugin 内部会注册新命令，
+        # 先注销旧插件占用的全部命令与事件：load_plugin 内部会注册新命令，
         # 同名重载时旧插件独有、新插件没有的命令会残留且指向已卸载的旧实例
         self.command_registry.unregister_plugin(name)
+        self.unbind_events(name)
         # 快照现有插件模块，供失败时完整回滚
         before_modules = {
             k: v for k, v in sys.modules.items() if k.startswith("qqbot_plugin_")
         }
 
-        # a. 先尝试加载新插件到临时变量（加载异常时回滚模块并恢复旧命令，保留旧实例）
+        # a. 先尝试加载新插件到临时变量（加载异常时回滚模块并恢复旧命令/事件，保留旧实例）
         try:
             new_plugin = load_plugin(plugin_dir, self.framework, self.command_registry)
         except Exception as e:
             self._restore_modules(before_modules)
             _register_commands(old, name, self.command_registry)
+            self._bind_events(old)
             log.exception("插件重载失败（已保留旧实例）：{}", name)
             return {"ok": False, "error": repr(e)}
 
@@ -169,13 +225,14 @@ class PluginManager:
         self._config_defaults[new_name] = dict(new_plugin.config or {})
         self._apply_kv_config(new_plugin)
 
-        # b. on_load 失败：注销新命令、恢复旧命令与旧模块，保留旧实例
+        # b. on_load 失败：注销新命令/事件、恢复旧命令与旧模块，保留旧实例
         try:
             await new_plugin.on_load(self.framework)
         except Exception as e:
             self.command_registry.unregister_plugin(new_name)
-            _register_commands(old, name, self.command_registry)
             self._restore_modules(before_modules)
+            _register_commands(old, name, self.command_registry)
+            self._bind_events(old)
             log.exception("插件 on_load 失败（已回滚保留旧实例）：{}", name)
             return {"ok": False, "error": repr(e)}
 
@@ -186,6 +243,7 @@ class PluginManager:
             log.exception("插件卸载钩子异常：{}", name)
         if new_name != name:
             self.command_registry.unregister_plugin(name)
+            self.unbind_events(name)
             unload_module(name)
             self.plugins.pop(name, None)
             self.plugin_dirs.pop(name, None)
@@ -194,6 +252,7 @@ class PluginManager:
         self.plugins[new_name] = new_plugin
         self.plugin_dirs[new_name] = plugin_dir
         self._enabled[new_name] = enabled
+        self._bind_events(new_plugin)
         log.info("插件重载完成：{}（目录：{}）", new_name, plugin_dir.name)
         return {"ok": True}
 
@@ -225,6 +284,7 @@ class PluginManager:
                 "enabled": self._enabled.get(p.name, False),
                 "permissions": p.permissions,
                 "commands": p.commands,
+                "events": getattr(p, "events", []),
             }
             for p in self.plugins.values()
         ]

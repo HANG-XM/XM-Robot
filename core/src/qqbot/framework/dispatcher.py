@@ -129,6 +129,46 @@ class Dispatcher:
             return DispatchResult(matched=cmd.name, sent=False, error=str(e))
         return DispatchResult(matched=cmd.name, sent=True)
 
+    async def dispatch_event(self, event: Any) -> None:
+        """分发**非消息事件**（群成员进出 / 机器人入退群 / 申请加群 / 好友变化 /
+        主动消息送达状态）到插件事件钩子。
+
+        与 `dispatch` 的区别：这类事件没有 msg_id → 插件不能被动回复，
+        只能用 `ctx.send_group()` / `ctx.send_user()`（需声明 active_message）。
+        """
+        # a. 发布到总线（与 message.received 同构，供后续推送/观察）
+        await self.bus.publish("event.received", event)
+
+        # b. 分发给订阅了该事件的插件
+        if self.plugin_manager is None:
+            return
+        for hook in self.plugin_manager.find_event_handlers(event.event_type):
+            if not self.plugin_manager.is_enabled(hook.plugin_name):
+                log.debug(
+                    "插件已禁用，跳过事件：plugin={} event={}",
+                    hook.plugin_name, event.event_type,
+                )
+                continue
+            plugin = self.plugin_manager.plugins.get(hook.plugin_name)
+            ctx = PluginContext(
+                event=event,
+                framework=self.framework,
+                plugin_name=hook.plugin_name,
+                declared_permissions=getattr(plugin, "permissions", []) if plugin else [],
+            )
+            ctx.config = plugin.config if plugin is not None else {}
+            try:
+                await hook.handler(ctx)
+            except Exception as e:
+                # 与命令一致：插件异常只记录 + 发通知，不影响其他订阅者
+                log.exception(
+                    "插件事件处理异常：plugin={} event={}", hook.plugin_name, event.event_type
+                )
+                await publish_notify(
+                    self.bus, "plugin_error", "插件执行异常",
+                    f"{hook.plugin_name}@{event.event_type}: {e!r}",
+                )
+
     def _should_match_command(self, event: MessageEvent) -> bool:
         """根据 command_prefix 与 no_prefix 配置判断是否尝试匹配命令。"""
         prefix = self.settings.command_prefix

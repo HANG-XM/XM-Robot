@@ -132,8 +132,13 @@ class QQBotApp:
         appid = self.settings.appid
         secret = self.settings.secret.get_secret_value()
 
-        # intents=true：订阅群聊/C2C 事件（GROUP_AND_C2C_EVENT）
-        intents = Intents(public_messages=True) if self.settings.intents else Intents.none()
+        # intents=true：订阅群聊/C2C 事件（GROUP_AND_C2C_EVENT）与群成员进出事件
+        # （GROUP_MEMBER_EVENT）。两者都是公域群场景可用的订阅位。
+        intents = (
+            Intents(public_messages=True, group_member_event=True)
+            if self.settings.intents
+            else Intents.none()
+        )
 
         # 必须在事件循环内构造：botpy 会绑定当前运行中的事件循环
         self.client = QQBotClient(

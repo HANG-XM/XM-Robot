@@ -1,8 +1,29 @@
-"""插件加载器：读取 plugin.toml，动态加载 main.py，注册命令。"""
+"""插件加载器：读取 plugin.toml，动态加载 main.py（支持多文件），注册命令与事件。
 
+多文件约定
+----------
+插件目录被当作**包目录**加载：模块名 `qqbot_plugin_{插件名}`，`__path__` 指向
+插件目录本身。因此插件可以：
+
+    plugin_dir/
+        plugin.toml
+        main.py            # 入口，必须存在
+        helper.py          # from .helper import xxx
+        handlers/
+            __init__.py    # from .handlers.msg import xxx
+            msg.py
+
+子模块会以 `qqbot_plugin_{插件名}.helper` 这样的名字进入 sys.modules，卸载/
+热重载时**整组清理**（只清 main.py 会让 helper.py 的改动在重载后不生效）。
+"""
+
+import importlib.machinery
 import importlib.util
+import os
 import sys
 import tomllib
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -13,6 +34,45 @@ from qqbot.plugin import Plugin
 
 log = get_logger("plugin.loader")
 
+# 插件模块在 sys.modules 中的前缀（子模块形如 qqbot_plugin_x.helper）
+_MODULE_PREFIX = "qqbot_plugin_"
+
+
+class _FreshSourceLoader(importlib.machinery.SourceFileLoader):
+    """插件源码加载器：每次都从 .py 现编译，**不读、不写 __pycache__**。
+
+    插件走显式 load/reload，热重载要求改完即生效；而 .pyc 按「整秒 mtime +
+    文件大小」判新鲜，同秒、等长的改写会命中陈旧字节码，静默跑旧代码。
+    """
+
+    def get_code(self, name: str):
+        source_path = self.get_filename(name)
+        source_bytes = self.get_data(source_path)
+        return self.source_to_code(source_bytes, source_path)
+
+    def set_data(self, path: str, data: bytes) -> None:
+        # 不为插件生成 .pyc
+        return None
+
+
+def _make_fresh_finder(plugin_dir: str) -> importlib.machinery.FileFinder:
+    """目录内 .py 全部走 _FreshSourceLoader（顺序：扩展模块 → 源码 → 裸字节码）。"""
+    return importlib.machinery.FileFinder(
+        plugin_dir,
+        (importlib.machinery.ExtensionFileLoader, importlib.machinery.EXTENSION_SUFFIXES),
+        (_FreshSourceLoader, importlib.machinery.SOURCE_SUFFIXES),
+        (importlib.machinery.SourcelessFileLoader, importlib.machinery.BYTECODE_SUFFIXES),
+    )
+
+
+@dataclass
+class EventHandler:
+    """一条事件订阅关系（由 `@on_event` 声明、loader 扫描得到）。"""
+
+    event: str
+    plugin_name: str
+    handler: Callable[..., Awaitable[None]]
+
 
 def load_plugin(
     plugin_dir: Path,
@@ -21,10 +81,11 @@ def load_plugin(
 ) -> Plugin:
     """加载单个插件目录，返回填充好元数据的 Plugin 实例。
 
-    目录结构：
+    目录结构（后两项可选）：
         plugin_dir/
-            plugin.toml   # [plugin] name/version/description，require = [...]
-            main.py       # 含 Plugin 子类
+            plugin.toml   # [plugin] name/version/description/class，[permissions] require=[...]
+            main.py       # 含 Plugin 子类（入口，必须存在）
+            <其它 .py / 子包>
     """
     plugin_dir = Path(plugin_dir)
     toml_path = plugin_dir / "plugin.toml"
@@ -42,7 +103,7 @@ def load_plugin(
     config_defaults = dict(data.get("config", {}))
 
     module = _load_module(name, main_path)
-    plugin_cls = _find_plugin_class(module, name)
+    plugin_cls = _find_plugin_class(module, name, meta.get("class"))
 
     instance = plugin_cls()
     instance.name = name
@@ -54,33 +115,126 @@ def load_plugin(
 
     commands = _register_commands(instance, name, registry)
     instance.commands = commands
-    log.info("插件已加载：{} v{}，命令：{}，权限：{}", name, instance.version, commands, permissions)
+    handlers = collect_event_handlers(instance, name)
+    instance.events = sorted({h.event for h in handlers})
+    log.info(
+        "插件已加载：{} v{}，命令：{}，事件：{}，权限：{}",
+        name, instance.version, commands, instance.events, permissions,
+    )
     return instance
 
 
+def collect_event_handlers(instance: Plugin, plugin_name: str) -> list[EventHandler]:
+    """扫描实例上带 `_event_meta` 的方法，返回事件处理器列表（不注册）。"""
+    handlers: list[EventHandler] = []
+    for attr_name in dir(instance):
+        method = getattr(instance, attr_name)
+        meta = getattr(method, "_event_meta", None)
+        if not meta:
+            continue
+        handlers.extend(
+            EventHandler(event=event, plugin_name=plugin_name, handler=method)
+            for event in meta["events"]
+        )
+    return handlers
+
+
 def unload_module(name: str) -> None:
-    """从 sys.modules 移除插件模块，供热重载后重新加载。"""
-    sys.modules.pop(f"qqbot_plugin_{name}", None)
+    """从 sys.modules 移除插件模块**及其全部子模块**，供热重载重新加载。
+
+    前缀匹配必须带 `.`：否则插件 `a` 会误清 `qqbot_plugin_ab` 的模块。
+    同时摘掉加载时为插件目录（含子目录）预置的 finder，避免全局缓存残留。
+    """
+    module_name = f"{_MODULE_PREFIX}{name}"
+    module = sys.modules.get(module_name)
+    plugin_dirs = list(getattr(module, "__path__", ()) or ())
+    for key in [
+        k for k in list(sys.modules)
+        if k == module_name or k.startswith(f"{module_name}.")
+    ]:
+        sys.modules.pop(key, None)
+    for top in plugin_dirs:
+        top = os.path.normcase(os.path.abspath(top))
+        for key in [
+            k for k in list(sys.path_importer_cache)
+            if os.path.normcase(os.path.abspath(k)) == top
+            or os.path.normcase(os.path.abspath(k)).startswith(top + os.sep)
+        ]:
+            sys.path_importer_cache.pop(key, None)
+
+
+def _seed_fresh_finders(plugin_dir: Path) -> None:
+    """为插件目录及每个子目录挂 _FreshSourceLoader 的 finder。
+
+    子模块（`.helper` / `.handlers.msg`）由 importlib 按父包 `__path__` 经
+    path_importer_cache 解析；预置后任意层级的相对导入都绕过 __pycache__。
+    """
+    top = str(plugin_dir)
+    sys.path_importer_cache[top] = _make_fresh_finder(top)
+    for sub in sorted(p for p in plugin_dir.rglob("*") if p.is_dir()):
+        sys.path_importer_cache[str(sub)] = _make_fresh_finder(str(sub))
 
 
 def _load_module(name: str, main_path: Path) -> ModuleType:
-    """用 importlib 以独立模块名加载插件 main.py。"""
-    module_name = f"qqbot_plugin_{name}"
-    spec = importlib.util.spec_from_file_location(module_name, main_path)
+    """以**包**的形式加载插件 main.py（插件目录即包目录，支持相对导入）。
+
+    `submodule_search_locations` 让 importlib 把它当作包，于是插件内的
+    `from .helper import x` / `from .handlers.msg import y` 都能解析。
+    入口与子模块统一用 `_FreshSourceLoader`，热重载不命中陈旧 .pyc。
+    """
+    module_name = f"{_MODULE_PREFIX}{name}"
+    plugin_dir = str(main_path.parent)
+    _seed_fresh_finders(main_path.parent)
+    loader = _FreshSourceLoader(module_name, str(main_path))
+    spec = importlib.util.spec_from_file_location(
+        module_name,
+        main_path,
+        loader=loader,
+        submodule_search_locations=[plugin_dir],
+    )
     if spec is None or spec.loader is None:
         raise ImportError(f"无法创建模块 spec：{main_path}")
     module = importlib.util.module_from_spec(spec)
+    # 必须先入 sys.modules，子模块导入（from .helper import ...）才能找到父包
     sys.modules[module_name] = module
     spec.loader.exec_module(module)
     return module
 
 
-def _find_plugin_class(module: ModuleType, name: str) -> type[Plugin]:
-    """在模块中查找 Plugin 子类（排除基类本身）。"""
-    for value in vars(module).values():
-        if isinstance(value, type) and issubclass(value, Plugin) and value is not Plugin:
-            return value
-    raise TypeError(f"插件 {name} 的 main.py 中未找到 Plugin 子类")
+def _find_plugin_class(module: ModuleType, name: str, explicit: str | None = None) -> type[Plugin]:
+    """在模块中查找 Plugin 子类（排除基类本身）。
+
+    多文件插件的 main.py 会把其它模块里的类 import 进来，因此候选可能不止一个：
+    1. plugin.toml 写了 `[plugin] class = "XxxPlugin"` 时按名字取（推荐写法）；
+    2. 否则优先取**定义在本模块内**的类（`cls.__module__ == module.__name__`）；
+    3. 仍不唯一时取第一个并记 warning（保持旧行为，不静默换目标）。
+    """
+    if explicit:
+        cls = vars(module).get(explicit)
+        if not (isinstance(cls, type) and issubclass(cls, Plugin) and cls is not Plugin):
+            raise TypeError(
+                f"插件 {name} 的 plugin.toml 里 class = {explicit!r} "
+                f"不是 main.py 中可见的 Plugin 子类"
+            )
+        return cls
+
+    candidates = [
+        value
+        for value in vars(module).values()
+        if isinstance(value, type) and issubclass(value, Plugin) and value is not Plugin
+    ]
+    if not candidates:
+        raise TypeError(f"插件 {name} 的 main.py 中未找到 Plugin 子类")
+    own = [c for c in candidates if getattr(c, "__module__", None) == module.__name__]
+    if own:
+        candidates = own
+    if len(candidates) > 1:
+        log.warning(
+            "插件 {} 中发现多个 Plugin 子类 {}，取 {}；"
+            "建议在 plugin.toml 写 [plugin] class = \"...\" 明确指定",
+            name, [c.__name__ for c in candidates], candidates[0].__name__,
+        )
+    return candidates[0]
 
 
 def _register_commands(
