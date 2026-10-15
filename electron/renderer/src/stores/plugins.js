@@ -28,8 +28,10 @@ export const usePluginsStore = defineStore("plugins", {
       await this.fetchAll();
     },
     async reload(name) {
-      await post(`/api/plugins/${name}/reload`);
+      // 后端无论成败都返回 HTTP 200，业务成败在 body 的 ok 字段，需透传给页面判断
+      const res = await post(`/api/plugins/${name}/reload`);
       await this.fetchAll();
+      return res;
     },
     async fetchConfig(name) {
       return await get(`/api/plugins/${name}/config`);

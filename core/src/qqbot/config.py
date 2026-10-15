@@ -8,7 +8,7 @@ from pathlib import Path
 
 import tomllib
 from loguru import logger
-from pydantic import BaseModel, SecretStr
+from pydantic import BaseModel, SecretStr, ValidationError
 from pydantic_settings import (
     BaseSettings,
     PydanticBaseSettingsSource,
@@ -105,16 +105,24 @@ def load_settings() -> Settings:
 
     文件损坏时降级为默认配置（空 appid/secret），记录含错误位置的 ERROR 日志，
     并标记 config_load_failed=True 供 /api/status 暴露给前端。
+    损坏包含两类：文件读不了/解析不了（语法/编码/IO），以及
+    合法 TOML 但字段类型不符（如 appid = 123）——后者由 Settings 校验抛出。
     """
     if CONFIG_PATH.exists():
         try:
             tomllib.loads(CONFIG_PATH.read_text(encoding="utf-8"))
-        except _CONFIG_ERRORS as e:
+            # 合法 TOML 但字段类型损坏（如 appid = 123）在此处由 pydantic 校验抛出：
+            # Settings() 必须留在 try 内，否则异常冒泡会导致核心在打印握手行前退出
+            return Settings()
+        except (*_CONFIG_ERRORS, ValidationError) as e:
             logger.error(
                 "配置文件损坏：{}（{}）。已使用默认配置启动，可通过设置页导入合法配置修复",
                 CONFIG_PATH, e,
             )
-            settings = Settings()
+            # 降级构造必须完全绕开配置源链：实测 pydantic-settings 2.15 的
+            # model_validate 同样会合并磁盘 toml 源（损坏字段类型时二次抛错），
+            # model_construct 用字段默认值直接建实例，不触发任何源与校验
+            settings = Settings.model_construct()
             settings.config_load_failed = True
             return settings
     return Settings()

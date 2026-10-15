@@ -80,7 +80,12 @@ async function toggle(row) {
 
 async function reload(row) {
   try {
-    await store.reload(row.name);
+    const res = await store.reload(row.name);
+    // 后端重载失败时仍返回 200 + {ok:false, error}，需按业务结果分流提示
+    if (res && res.ok === false) {
+      message.error(`重载失败：${res.error || "未知错误"}`);
+      return;
+    }
     message.success(`${row.name} 已重载`);
   } catch (e) {
     message.error(`重载失败：${e.message}`);

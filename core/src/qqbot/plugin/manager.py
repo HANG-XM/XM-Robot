@@ -147,16 +147,20 @@ class PluginManager:
             return {"ok": False, "error": f"插件目录不存在：{plugin_dir}"}
         old = self.plugins[name]
         enabled = self._enabled.get(name, True)
+        # 先注销旧插件占用的全部命令：load_plugin 内部会注册新命令，
+        # 同名重载时旧插件独有、新插件没有的命令会残留且指向已卸载的旧实例
+        self.command_registry.unregister_plugin(name)
         # 快照现有插件模块，供失败时完整回滚
         before_modules = {
             k: v for k, v in sys.modules.items() if k.startswith("qqbot_plugin_")
         }
 
-        # a. 先尝试加载新插件到临时变量（加载异常时注册表未被污染，回滚模块后返回）
+        # a. 先尝试加载新插件到临时变量（加载异常时回滚模块并恢复旧命令，保留旧实例）
         try:
             new_plugin = load_plugin(plugin_dir, self.framework, self.command_registry)
         except Exception as e:
             self._restore_modules(before_modules)
+            _register_commands(old, name, self.command_registry)
             log.exception("插件重载失败（已保留旧实例）：{}", name)
             return {"ok": False, "error": repr(e)}
 

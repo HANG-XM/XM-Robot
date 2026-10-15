@@ -159,9 +159,8 @@ class ImportBody(BaseModel):
 class ImportedConfig(BaseModel):
     """导入配置的独立校验模型：字段与 Settings 一致，但不复写 settings_customise_sources。
 
-    Settings.model_validate 会重新构建 TomlConfigSettingsSource 并读取磁盘上的
-    config.toml——文件损坏时导入接口（唯一的修复途径）自身就会失败。
-    本模型只校验请求体内容，与磁盘状态解耦。
+    使导入校验路径与 pydantic-settings 的内部源行为解耦，不依赖库的实现细节：
+    本模型只校验请求体内容，磁盘上 config.toml 的状态不影响导入修复。
     """
 
     model_config = ConfigDict(extra="ignore")
