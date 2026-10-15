@@ -144,6 +144,8 @@ def unload_module(name: str) -> None:
 
     前缀匹配必须带 `.`：否则插件 `a` 会误清 `qqbot_plugin_ab` 的模块。
     同时摘掉加载时为插件目录（含子目录）预置的 finder，避免全局缓存残留。
+    **但摘除前会判断该目录是否仍被别的插件占用**（改名重载时新名插件已在用同一
+    目录），是则把 fresh finder 补回来 —— 否则该目录会永久失去 .pyc 加固。
     """
     module_name = f"{_MODULE_PREFIX}{name}"
     module = sys.modules.get(module_name)
@@ -161,6 +163,20 @@ def unload_module(name: str) -> None:
             or os.path.normcase(os.path.abspath(k)).startswith(top + os.sep)
         ]:
             sys.path_importer_cache.pop(key, None)
+        # 目录仍被占用（例如改名重载：新名插件已加载、这里正在卸旧名）时必须补回，
+        # 否则 importlib 会回落默认 FileFinder，__pycache__ 机制回归，该插件从此
+        # 「同秒等长编辑静默跑旧代码」。
+        if _dir_still_in_use(top):
+            _seed_fresh_finders(Path(top))
+
+
+def _dir_still_in_use(norm_dir: str) -> bool:
+    """判断某个（已 normcase 的）插件目录是否仍被 sys.modules 中的插件包占用。"""
+    for mod in list(sys.modules.values()):
+        for d in getattr(mod, "__path__", None) or ():
+            if os.path.normcase(os.path.abspath(d)) == norm_dir:
+                return True
+    return False
 
 
 def _seed_fresh_finders(plugin_dir: Path) -> None:

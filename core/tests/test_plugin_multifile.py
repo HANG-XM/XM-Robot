@@ -5,6 +5,7 @@
 要能被整体卸载（只清 main.py 会让 helper.py 的改动在重载后不生效）。
 """
 
+import os
 import sys
 from pathlib import Path
 
@@ -174,3 +175,40 @@ def test_reload_picks_up_helper_change(tmp_path):
     assert format_greeting("x").startswith(">>x<<")
     unload_module("demo")
     del plugin
+
+
+def _dir_has_fresh_finder(d: Path) -> bool:
+    """该目录在 sys.path_importer_cache 里是否挂着 _FreshSourceLoader（两边 normcase）。"""
+    target = os.path.normcase(os.path.abspath(str(d)))
+    for key, finder in list(sys.path_importer_cache.items()):
+        if os.path.normcase(os.path.abspath(key)) != target:
+            continue
+        for item in getattr(finder, "_loaders", []):
+            if isinstance(item, tuple) and len(item) == 2:
+                if getattr(item[1], "__name__", "") == "_FreshSourceLoader":
+                    return True
+    return False
+
+
+def test_rename_reload_keeps_fresh_finder(tmp_path):
+    """改名重载：卸旧名后该目录必须仍挂 fresh finder（新名插件还在用）。
+
+    回归 D13：unload_module 曾无条件摘除目录 finder，改名重载会让新名插件
+    所在的目录永久失去 .pyc 加固（之后同秒等长编辑会静默跑旧代码）。
+    """
+    make_plugin(tmp_path, name="old")
+    make_plugin(tmp_path, name="new")
+
+    # 两个不同名的插件指向**同一个目录**（模拟改名重载的中间态）
+    d = tmp_path / "old"
+    load_plugin(d, framework=None, registry=CommandRegistry())
+    # 用同一目录、另一个名字加载，模拟「新名已在用该目录」
+    from qqbot.plugin.loader import _load_module
+
+    _load_module("new", d / "main.py")
+
+    unload_module("old")
+
+    assert _dir_has_fresh_finder(d), "改名重载后目录丢失 fresh finder（D13 未修）"
+    unload_module("new")
+    assert not _dir_has_fresh_finder(d), "全部卸载后仍残留 finder"
