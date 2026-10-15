@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watchEffect } from "vue";
 import { darkTheme, NAlert, NButton, NConfigProvider, NDialogProvider, NLayout, NLayoutSider, NLayoutContent, NMessageProvider } from "naive-ui";
 import NotifyBridge from "./components/NotifyBridge.vue";
 import SideBar from "./components/SideBar.vue";
@@ -13,6 +13,7 @@ import Setup from "./pages/Setup.vue";
 import About from "./pages/About.vue";
 import { get } from "./api/client";
 import { connectWs } from "./api/ws";
+import { cssVarsFor, overridesFor } from "./theme";
 import { useBotStore } from "./stores/bot";
 import { useMessagesStore } from "./stores/messages";
 import { useLogsStore } from "./stores/logs";
@@ -26,10 +27,20 @@ const systemDark = ref(window.matchMedia("(prefers-color-scheme: dark)").matches
 window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", (e) => {
   systemDark.value = e.matches;
 });
-const theme = computed(() => {
-  const dark = themeMode.value === "dark" || (themeMode.value === "auto" && systemDark.value);
-  return dark ? darkTheme : null;
+const isDark = computed(
+  () => themeMode.value === "dark" || (themeMode.value === "auto" && systemDark.value)
+);
+const theme = computed(() => (isDark.value ? darkTheme : null));
+const themeOverrides = computed(() => overridesFor(isDark.value));
+
+// 把主色与语义色暴露成 CSS 变量：SVG 描边、自定义 scoped 样式无法读 naive-ui token
+watchEffect(() => {
+  const vars = cssVarsFor(isDark.value);
+  for (const [k, v] of Object.entries(vars)) {
+    document.documentElement.style.setProperty(k, v);
+  }
 });
+
 function setTheme(mode) {
   themeMode.value = mode;
   localStorage.setItem("theme", mode);
@@ -92,15 +103,15 @@ onMounted(boot);
 </script>
 
 <template>
-  <n-config-provider :theme="theme">
+  <n-config-provider :theme="theme" :theme-overrides="themeOverrides">
     <n-message-provider>
       <NotifyBridge />
       <n-dialog-provider>
         <n-layout has-sider style="height: 100vh">
-          <n-layout-sider :width="220" bordered>
+          <n-layout-sider :width="228" :native-scrollbar="false">
             <SideBar v-model:page="currentPage" />
           </n-layout-sider>
-          <n-layout-content style="padding: 16px; overflow: auto">
+          <n-layout-content content-style="padding: 22px 26px 32px" :native-scrollbar="false">
             <n-alert v-if="coreError" type="error" title="核心未就绪" style="margin-bottom: 16px">
               {{ coreError }}。请检查托盘图标状态，或到「关于」页打开数据目录查看 core 日志。
               <template #action>

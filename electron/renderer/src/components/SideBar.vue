@@ -1,6 +1,6 @@
 <script setup>
-import { computed } from "vue";
-import { NMenu, NSpace, NTag } from "naive-ui";
+import { computed, h } from "vue";
+import { NIcon, NMenu } from "naive-ui";
 import { useBotStore } from "../stores/bot";
 
 const props = defineProps({
@@ -10,14 +10,22 @@ const emit = defineEmits(["update:page"]);
 
 const bot = useBotStore();
 
+/**
+ * 菜单项的 renderIcon 用内联 SVG。
+ * 不引图标库（@vicons 未安装，且本项目 dependencies 为空），
+ * 也不在 SVG 里写 path 字符串 —— 直接 <svg><path d="..."/></svg>。
+ */
+const RouteIcon = (d) => () =>
+  h(NIcon, { size: 17 }, { default: () => h("svg", { viewBox: "0 0 24 24" }, [h("path", { d, fill: "currentColor" })]) });
+
 const menuOptions = [
-  { label: "仪表盘", key: "dashboard" },
-  { label: "消息流", key: "messages" },
-  { label: "插件管理", key: "plugins" },
-  { label: "日志", key: "logs" },
-  { label: "主动消息", key: "active" },
-  { label: "设置", key: "settings" },
-  { label: "关于", key: "about" },
+  { label: "仪表盘", key: "dashboard", icon: RouteIcon("M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z") },
+  { label: "消息流", key: "messages", icon: RouteIcon("M20 2H4a2 2 0 0 0-2 2v18l4-4h14a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2z") },
+  { label: "插件管理", key: "plugins", icon: RouteIcon("M20.5 11H19V7a2 2 0 0 0-2-2h-4V3.5a2.5 2.5 0 0 0-5 0V5H4a2 2 0 0 0-2 2v3.8h1.5a2.7 2.7 0 0 1 0 5.4H2V20a2 2 0 0 0 2 2h3.8v-1.5a2.7 2.7 0 0 1 5.4 0V22H18a2 2 0 0 0 2-2v-4h1.5a2.5 2.5 0 0 0 0-5z") },
+  { label: "日志", key: "logs", icon: RouteIcon("M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z") },
+  { label: "主动消息", key: "active", icon: RouteIcon("M2.01 21L23 12 2.01 3 2 10l15 2-15 2z") },
+  { label: "设置", key: "settings", icon: RouteIcon("M19.14 12.94a7.07 7.07 0 0 0 0-1.88l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.61-.22l-2.39.96a7.03 7.03 0 0 0-1.62-.94l-.36-2.54a.5.5 0 0 0-.5-.42h-3.84a.5.5 0 0 0-.5.42l-.36 2.54c-.58.24-1.12.55-1.62.94l-2.39-.96a.5.5 0 0 0-.61.22L2.65 8.84a.5.5 0 0 0 .12.64l2.03 1.58a7.07 7.07 0 0 0 0 1.88l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32c.13.22.39.3.61.22l2.39-.96c.5.39 1.04.7 1.62.94l.36 2.54c.04.24.25.42.5.42h3.84c.25 0 .46-.18.5-.42l.36-2.54c.58-.24 1.12-.55 1.62-.94l2.39.96c.22.08.48 0 .61-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z") },
+  { label: "关于", key: "about", icon: RouteIcon("M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z") },
 ];
 
 const selected = computed({
@@ -28,14 +36,16 @@ const selected = computed({
 
 <template>
   <div class="sidebar">
-    <div class="brand">小梦框架</div>
-    <n-menu v-model:value="selected" :options="menuOptions" />
+    <div class="brand">
+      <span class="logo">梦</span>
+      <span class="name">小梦框架</span>
+    </div>
+    <n-menu v-model:value="selected" :options="menuOptions" :indent="18" />
     <div class="bottom">
-      <n-space vertical :size="8">
-        <n-tag :type="bot.stats.bot_online ? 'success' : 'default'" size="small">
-          {{ bot.stats.bot_online ? "Bot 在线" : "Bot 离线" }}
-        </n-tag>
-      </n-space>
+      <div class="status" :class="bot.stats.bot_online ? 'on' : 'off'">
+        <span class="dot" />
+        {{ bot.stats.bot_online ? "Bot 在线" : "Bot 离线" }}
+      </div>
     </div>
   </div>
 </template>
@@ -45,14 +55,52 @@ const selected = computed({
   display: flex;
   flex-direction: column;
   height: 100%;
+  padding: 8px 0 0;
 }
 .brand {
-  padding: 16px;
-  font-size: 18px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 18px 18px;
+}
+.logo {
+  width: 30px;
+  height: 30px;
+  border-radius: 10px;
+  background: var(--brand);
+  color: #fff;
+  font-size: 15px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.name {
+  font-size: 16px;
   font-weight: 600;
+  letter-spacing: 0.3px;
 }
 .bottom {
   margin-top: auto;
-  padding: 12px 16px;
+  padding: 14px 16px 16px;
 }
+.status {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  padding: 7px 12px;
+  border-radius: 999px;
+  background: var(--surface-soft);
+}
+.status .dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  background: currentColor;
+}
+.status.on { color: var(--success); background: var(--success-soft); }
+.status.off { color: var(--muted); }
 </style>

@@ -16,9 +16,16 @@ watch(
   }
 );
 
-const COLORS = { INFO: "#909399", WARNING: "#f0a020", ERROR: "#d03050", DEBUG: "#606266" };
+// 级别色走 CSS 变量（theme.js 注入），这样切深浅色时日志颜色跟着变。
+// 不用 JS 常量是因为变量值在切换主题时才会更新，读一次会拿到旧值。
+const COLOR_VAR = {
+  INFO: "var(--muted)",
+  WARNING: "var(--warning)",
+  ERROR: "var(--error)",
+  DEBUG: "var(--muted-2)",
+};
 function colorOf(level) {
-  return COLORS[level] || "#909399";
+  return COLOR_VAR[level] || "var(--muted)";
 }
 </script>
 

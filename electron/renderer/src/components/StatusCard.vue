@@ -25,7 +25,7 @@ defineProps({
   font-weight: 600;
   margin-top: 4px;
 }
-.value.success { color: #18a058; }
-.value.warning { color: #f0a020; }
-.value.error { color: #d03050; }
+.value.success { color: var(--success); }
+.value.warning { color: var(--warning); }
+.value.error { color: var(--error); }
 </style>
