@@ -22,6 +22,7 @@ export const useBotStore = defineStore("bot", {
       config_load_failed: false,
     },
     _timer: null,
+    _hooked: false, // onCoreReady 监听器是否已注册（init 可能因重试被重复调用）
   }),
   actions: {
     /** 初始化：等核心就绪后开始轮询统计；核心重启后重建连接并恢复。 */
@@ -29,10 +30,15 @@ export const useBotStore = defineStore("bot", {
       await initClient();
       this.coreReady = true;
       await this.fetchStats();
+      // init 可能被重试重复调用：先清掉上一个定时器，避免泄漏
+      if (this._timer) clearInterval(this._timer);
       this._timer = setInterval(() => this.fetchStats(), 5000);
 
       // 核心重启/崩溃恢复后：重建 axios、清空旧数据、回填历史、恢复统计轮询。
       // onCoreReady 只在 init 时注册一次；WS 重连由 ws.js 的 core-ready 监听统一触发。
+      // init 可能因重试被重复调用：监听器只注册一次，重复注册会累积。
+      if (this._hooked) return;
+      this._hooked = true;
       window.qqbot.onCoreReady(async () => {
         resetClient();
         await initClient();

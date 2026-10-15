@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from "vue";
-import { darkTheme, NConfigProvider, NDialogProvider, NLayout, NLayoutSider, NLayoutContent, NMessageProvider } from "naive-ui";
+import { darkTheme, NAlert, NButton, NConfigProvider, NDialogProvider, NLayout, NLayoutSider, NLayoutContent, NMessageProvider } from "naive-ui";
 import NotifyBridge from "./components/NotifyBridge.vue";
 import SideBar from "./components/SideBar.vue";
 import Dashboard from "./pages/Dashboard.vue";
@@ -35,6 +35,11 @@ function setTheme(mode) {
   localStorage.setItem("theme", mode);
 }
 
+// 核心未就绪时的错误文案；非空则界面顶部显示错误条
+const coreError = ref("");
+// WS 连接与首次引导判定只做一次（「重试」会再次调用 boot）
+let booted = false;
+
 const bot = useBotStore();
 const messagesStore = useMessagesStore();
 const logsStore = useLogsStore();
@@ -44,8 +49,18 @@ const logsStore = useLogsStore();
 let eventsConn = null;
 let logsConn = null;
 
-onMounted(async () => {
-  await bot.init();
+/** 核心握手 + 首屏初始化。核心未就绪时置 coreError 并提前返回，由错误条上的「重试」再次调用。 */
+async function boot() {
+  coreError.value = "";
+  try {
+    await bot.init();
+  } catch (e) {
+    // 核心未就绪：不继续往下走 —— 连 WS 只会反复失败，界面也只会更乱
+    coreError.value = e?.message || String(e);
+    return;
+  }
+  if (booted) return; // WS 与首次引导判定只做一次
+  booted = true;
   // 先回填历史再连 WS：增量与回填不交错
   try {
     await messagesStore.fetchRecent(100);
@@ -71,7 +86,9 @@ onMounted(async () => {
   } catch {
     // 核心暂不可达：保持默认页
   }
-});
+}
+
+onMounted(boot);
 
 onUnmounted(() => {
   eventsConn?.close();
@@ -89,6 +106,12 @@ onUnmounted(() => {
             <SideBar v-model:page="currentPage" />
           </n-layout-sider>
           <n-layout-content style="padding: 16px; overflow: auto">
+            <n-alert v-if="coreError" type="error" title="核心未就绪" style="margin-bottom: 16px">
+              {{ coreError }}。请检查托盘图标状态，或到「关于」页打开数据目录查看 core 日志。
+              <template #action>
+                <n-button size="small" @click="boot">重试</n-button>
+              </template>
+            </n-alert>
             <component
               :is="pages[currentPage]"
               :theme-mode="themeMode"

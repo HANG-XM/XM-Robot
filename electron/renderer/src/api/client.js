@@ -11,6 +11,9 @@ let readyPromise = null;
 let readyResolver = null; // 当前 initClient 等待的 resolver
 let offReady = null; // onCoreReady 监听器 off 句柄（模块级只注册一次，防累积）
 
+/** 等待核心握手的上限。略长于主进程 30 秒握手超时：先让主进程给出结论。 */
+const INIT_TIMEOUT_MS = 35_000;
+
 /** 常驻 core-ready 监听：setup 并 resolve 当前等待中的 initClient。 */
 function ensureReadyListener() {
   if (offReady) return;
@@ -24,20 +27,49 @@ function ensureReadyListener() {
   });
 }
 
-/** 等待核心握手（preload 暴露的 getCoreInfo/onCoreReady）。 */
-export function initClient() {
+/**
+ * 等待核心握手（preload 暴露的 getCoreInfo/onCoreReady）。
+ *
+ * 超时是必需的：核心若从未输出握手行（缺依赖 / 被杀软拦截 / 崩在 import 阶段），
+ * `core-ready` 永远不会广播，这个 Promise 会**永久 pending** —— 而 `App.vue` 的
+ * `onMounted` 首行就 `await bot.init()`，于是后面全部不执行，界面停在「空数据、零提示」。
+ * 超时后把 `readyPromise` 置空，下次调用重新等待：核心后来起来仍能自愈。
+ *
+ * @param timeoutMs 仅用于测试注入；生产走 INIT_TIMEOUT_MS。
+ */
+export function initClient(timeoutMs = INIT_TIMEOUT_MS) {
   if (readyPromise) return readyPromise;
   ensureReadyListener();
-  readyPromise = new Promise(async (resolve) => {
+  readyPromise = new Promise((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      readyResolver = null;
+      readyPromise = null; // 允许重试：下次调用重新等待
+      reject(new Error(`等待核心就绪超时（${Math.round(timeoutMs / 1000)} 秒）`));
+    }, timeoutMs);
     // 渲染进程可能晚于核心启动：先尝试直接拿
-    const cached = await window.qqbot.getCoreInfo();
-    if (cached) {
-      setup(cached);
-      resolve(cached);
-      return;
-    }
-    readyResolver = resolve; // 等待下一次 core-ready 广播
+    Promise.resolve(window.qqbot.getCoreInfo()).then((cached) => {
+      if (settled) return;
+      if (cached) {
+        settled = true;
+        clearTimeout(timer);
+        setup(cached);
+        resolve(cached);
+        return;
+      }
+      readyResolver = (info) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(info);
+      };
+    });
   });
+  // ensure() 等调用点不一定 catch：抑制 unhandled rejection 噪声。
+  // 注意返回给调用方的仍是同一个 promise，await 依然会拿到 rejection。
+  readyPromise.catch(() => {});
   return readyPromise;
 }
 
