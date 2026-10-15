@@ -4,13 +4,16 @@
 敏感字段（secret）使用 SecretStr，避免被意外打印。
 """
 
+import json
 from pathlib import Path
+from typing import Annotated, Any
 
 import tomllib
 from loguru import logger
-from pydantic import BaseModel, SecretStr, ValidationError
+from pydantic import BaseModel, SecretStr, ValidationError, field_validator
 from pydantic_settings import (
     BaseSettings,
+    NoDecode,
     PydanticBaseSettingsSource,
     SettingsConfigDict,
     TomlConfigSettingsSource,
@@ -20,6 +23,34 @@ CONFIG_PATH = Path("config/config.toml")
 
 # 解析 config.toml 时视为"文件损坏"的异常集合（TOML 语法错误 / 编码错误 / IO 错误）
 _CONFIG_ERRORS = (tomllib.TOMLDecodeError, UnicodeDecodeError, OSError)
+
+
+def to_superuser_list(value: Any) -> list[str]:
+    """把任意写法的 superusers 归一化为「非空字符串列表」（None → []）。
+
+    历史版本声明为 list[int]，导致真实 openid（base64url 字符串）会让整份配置
+    校验失败并降级、机器人不连平台（见问题清单 A7）。这里只做**形态归一化**：
+    数字写法不再被拒绝，但一律按字符串保存 —— 它是否等于真实 openid 由权限层判断，
+    配置层不做语义校验。
+
+    字符串形态兼容两种环境变量写法：
+      QQBOT_SUPERUSERS='["A1B2...","Z9y8..."]'  # JSON 数组
+      QQBOT_SUPERUSERS=A1B2...,Z9y8...           # CSV
+    """
+    if value is None:
+        return []
+    if isinstance(value, str):
+        try:
+            parsed = json.loads(value)
+            if isinstance(parsed, (list, tuple, set)):
+                value = parsed
+            else:
+                value = [parsed]
+        except (json.JSONDecodeError, ValueError):
+            value = value.split(",")  # CSV 回退
+    if not isinstance(value, (list, tuple, set)):
+        value = [value]
+    return [s for s in (str(item).strip() for item in value) if s]
 
 
 class NoPrefixConfig(BaseModel):
@@ -36,7 +67,7 @@ class Settings(BaseSettings):
     环境变量覆盖示例：
         QQBOT_APPID=xxx
         QQBOT_SECRET=xxx
-        QQBOT_SUPERUSERS='[10000, 10001]'
+        QQBOT_SUPERUSERS='["A1B2c3D4E5f6G7h8I9j0"]'   # openid 字符串数组，不是 QQ 号
     """
 
     model_config = SettingsConfigDict(env_prefix="QQBOT_", extra="ignore")
@@ -48,7 +79,13 @@ class Settings(BaseSettings):
     # 机器人行为
     intents: bool = True
     command_prefix: str = "/"
-    superusers: list[int] = []
+    superusers: Annotated[list[str], NoDecode] = []
+
+    @field_validator("superusers", mode="before")
+    @classmethod
+    def _normalize_superusers(cls, v: Any) -> list[str]:
+        return to_superuser_list(v)
+
     no_prefix: NoPrefixConfig = NoPrefixConfig()
 
     # 运行时

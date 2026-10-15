@@ -30,7 +30,25 @@ const form = ref({
   no_prefix: { private: true, group_at: true, group_all: false },
   db_path: "data/bot.db",
   watch_plugins: false,
+  superusers: [],
 });
+
+const candidateOpenids = ref([]);
+
+/** 从最近消息里筛出候选 openid —— 用户拿不到自己的 openid，这是唯一的可用来源。 */
+async function loadCandidateOpenids() {
+  try {
+    const data = await get("/api/messages/recent?limit=200");
+    const seen = new Set();
+    for (const m of data.messages || []) {
+      const id = m.user_openid;
+      if (id && !seen.has(id)) seen.add(id);
+    }
+    candidateOpenids.value = [...seen].map((id) => ({ label: `${id.slice(0, 12)}…`, value: id }));
+  } catch {
+    candidateOpenids.value = [];
+  }
+}
 
 // 重置数据库确认输入
 const resetInput = ref("");
@@ -57,6 +75,8 @@ onMounted(async () => {
   form.value.no_prefix = { private: true, group_at: true, group_all: false, ...(cfg.no_prefix || {}) };
   form.value.db_path = cfg.db_path || "data/bot.db";
   form.value.watch_plugins = cfg.watch_plugins ?? false;
+  form.value.superusers = Array.isArray(cfg.superusers) ? cfg.superusers : [];
+  await loadCandidateOpenids();
   closeAction.value = await window.qqbot.getCloseAction();
   // 配置文件损坏时高亮导入配置按钮，引导用户修复
   try {
@@ -84,6 +104,7 @@ async function save() {
       command_prefix: form.value.command_prefix,
       no_prefix: { ...form.value.no_prefix },
       watch_plugins: form.value.watch_plugins,
+      superusers: form.value.superusers.filter((s) => String(s || "").trim() !== ""),
     };
     if (form.value.secret) body.secret = form.value.secret;
     const res = await put("/api/config", body);
@@ -234,6 +255,45 @@ async function importConfig() {
           </n-alert>
         </template>
       </n-form>
+    </n-card>
+
+    <n-card size="small">
+      <template #header>
+        <n-space align="center" :size="8">
+          <span>权限</span>
+          <n-tag size="small" type="warning">需重启核心</n-tag>
+        </n-space>
+      </template>
+      <n-form label-placement="left" label-width="110">
+        <n-form-item label="超级管理员">
+          <n-space vertical style="width: 100%">
+            <n-space v-for="(item, idx) in form.superusers" :key="idx" align="center" :size="8">
+              <n-select
+                style="width: 320px"
+                filterable
+                tag
+                :options="candidateOpenids"
+                :value="item || null"
+                placeholder="粘贴或从最近消息中选择 openid"
+                @update:value="(v) => (form.superusers[idx] = v)"
+              />
+              <n-button size="small" @click="form.superusers.splice(idx, 1)">移除</n-button>
+            </n-space>
+            <n-space>
+              <n-button size="small" @click="form.superusers.push('')">添加</n-button>
+              <n-button size="small" :disabled="!candidateOpenids.length" @click="loadCandidateOpenids">
+                刷新候选
+              </n-button>
+            </n-space>
+          </n-space>
+        </n-form-item>
+      </n-form>
+      <n-alert type="info" :bordered="false" style="margin-top: 8px">
+        超级管理员可以执行 <n-text code>permission="admin"</n-text> 与
+        <n-text code>permission="superuser"</n-text> 的命令。<br />
+        填的是 <b>openid</b>（形如 <n-text code>A1B2c3D4E5f6…</n-text> 的字符串），
+        <b>不是 QQ 号</b> —— 从「消息」页收到过消息的用户会自动出现在上面的候选列表里。
+      </n-alert>
     </n-card>
 
     <n-card size="small">

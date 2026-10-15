@@ -10,10 +10,10 @@ from typing import Any
 import tomllib
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse, PlainTextResponse
-from pydantic import BaseModel, ConfigDict, SecretStr, ValidationError
+from pydantic import BaseModel, ConfigDict, SecretStr, ValidationError, field_validator
 
 from qqbot.api import auth
-from qqbot.config import CONFIG_PATH, NoPrefixConfig
+from qqbot.config import CONFIG_PATH, NoPrefixConfig, to_superuser_list
 from qqbot.logging import get_logger
 
 router = APIRouter(dependencies=[Depends(auth.verify_token)])
@@ -36,6 +36,12 @@ class ConfigBody(BaseModel):
     intents: bool | None = None
     command_prefix: str | None = None
     superusers: list[str] | None = None
+
+    @field_validator("superusers", mode="before")
+    @classmethod
+    def _normalize_superusers(cls, v: Any) -> list[str] | None:
+        return None if v is None else to_superuser_list(v)
+
     db_path: str | None = None
     log_level: str | None = None
     watch_plugins: bool | None = None
@@ -139,6 +145,7 @@ async def get_config() -> dict:
         "group_all": False,
         **(data.get("no_prefix") or {}),
     }
+    result["superusers"] = [str(s) for s in (data.get("superusers") or [])]
     result["config_exists"] = CONFIG_PATH.exists() and _has_credential(data)
     return result
 
@@ -155,6 +162,7 @@ async def put_config(body: ConfigBody) -> dict:
 
     old_has_credential = _has_credential(data)
     old_watch_plugins = bool(data.get("watch_plugins", False))
+    old_superusers = [str(s) for s in (data.get("superusers") or [])]
 
     updates = body.model_dump(exclude_none=True)
     if not updates.get("secret"):
@@ -174,10 +182,11 @@ async def put_config(body: ConfigBody) -> dict:
     CONFIG_PATH.write_text(_dump_toml(data), encoding="utf-8")
 
     new_has_credential = _has_credential(data)
-    # 需重启：凭据从空变为非空，或 watch_plugins 开关发生变化
+    new_superusers = [str(s) for s in (data.get("superusers") or [])]
+    # 需重启：凭据从空变为非空，或 watch_plugins 开关发生变化，或 superusers 名单变化
     need_restart = (new_has_credential and not old_has_credential) or (
         bool(data.get("watch_plugins", False)) != old_watch_plugins
-    )
+    ) or (new_superusers != old_superusers)
     return {"saved": True, "need_restart": need_restart}
 
 
@@ -208,7 +217,13 @@ class ImportedConfig(BaseModel):
     secret: SecretStr = SecretStr("")
     intents: bool = True
     command_prefix: str = "/"
-    superusers: list[int] = []
+    superusers: list[str] = []
+
+    @field_validator("superusers", mode="before")
+    @classmethod
+    def _normalize_superusers(cls, v: Any) -> list[str]:
+        return to_superuser_list(v)
+
     no_prefix: NoPrefixConfig = NoPrefixConfig()
     db_path: str = "data/bot.db"
     log_level: str = "INFO"

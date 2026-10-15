@@ -24,6 +24,7 @@ from qqbot.framework.errors import (
     ActiveQuotaExceededError,
     WakeupIntervalError,
 )
+from qqbot.framework.notify import publish_notify
 from qqbot.logging import get_logger
 from qqbot.storage import models
 
@@ -66,13 +67,8 @@ class ActiveMessageService:
         self.bus = bus
 
     async def _notify(self, kind: str, title: str, detail: str) -> None:
-        """发布关键事件通知（Electron 主进程经 /ws/events 收到后弹 Windows 通知）。"""
-        if self.bus is None:
-            return
-        try:
-            await self.bus.publish("notify", {"kind": kind, "title": title, "detail": detail})
-        except Exception:
-            log.debug("notify 发布失败", exc_info=True)
+        """发布关键事件通知（经 framework.bus，供 Electron 分级提示）。"""
+        await publish_notify(self.bus, kind, title, detail)
 
     # ---------- 对外接口 ----------
 

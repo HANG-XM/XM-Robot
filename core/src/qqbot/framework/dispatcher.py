@@ -6,6 +6,7 @@ from typing import Any
 from qqbot.command.parser import parse
 from qqbot.framework.bus import EventBus
 from qqbot.framework.normalizer import MessageEvent
+from qqbot.framework.notify import publish_notify
 from qqbot.framework.reply_manager import ReplyManager
 from qqbot.logging import get_logger
 from qqbot.plugin import permission
@@ -124,11 +125,7 @@ class Dispatcher:
             await cmd.handler(ctx)
         except Exception as e:
             log.exception("插件命令执行异常：plugin={} command={}", cmd.plugin_name, name)
-            await self.bus.publish("notify", {
-                "kind": "plugin_error",
-                "title": "插件执行异常",
-                "detail": f"{cmd.plugin_name}/{name}: {e!r}",
-            })
+            await publish_notify(self.bus, "plugin_error", "插件执行异常", f"{cmd.plugin_name}/{name}: {e!r}")
             return DispatchResult(matched=cmd.name, sent=False, error=str(e))
         return DispatchResult(matched=cmd.name, sent=True)
 

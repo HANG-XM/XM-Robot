@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { darkTheme, NConfigProvider, NDialogProvider, NLayout, NLayoutSider, NLayoutContent, NMessageProvider } from "naive-ui";
+import NotifyBridge from "./components/NotifyBridge.vue";
 import SideBar from "./components/SideBar.vue";
 import Dashboard from "./pages/Dashboard.vue";
 import Messages from "./pages/Messages.vue";
@@ -81,6 +82,7 @@ onUnmounted(() => {
 <template>
   <n-config-provider :theme="theme">
     <n-message-provider>
+      <NotifyBridge />
       <n-dialog-provider>
         <n-layout has-sider style="height: 100vh">
           <n-layout-sider :width="220" bordered>

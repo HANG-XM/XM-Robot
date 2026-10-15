@@ -19,8 +19,12 @@ contextBridge.exposeInMainWorld("qqbot", {
     ipcRenderer.on("core-exit", listener);
     return () => ipcRenderer.removeListener("core-exit", listener);
   },
-  /** 主进程通知回调（含分级：payload = { level, title, body }） */
-  onNotification: (cb) => ipcRenderer.on("notify", (_e, payload) => cb(payload)),
+  /** 主进程通知回调（含分级：payload = { level, title, body }）；返回 off 函数用于注销 */
+  onNotification: (cb) => {
+    const listener = (_e, payload) => cb(payload);
+    ipcRenderer.on("notify", listener);
+    return () => ipcRenderer.removeListener("notify", listener);
+  },
   /** 渲染进程请求主进程转发通知（critical 弹系统通知，其余 UI 内提示） */
   sendNotify: (payload) => ipcRenderer.send("core-notify", payload),
   /** 重启核心；重启期间重复调用返回 { busy: true } */

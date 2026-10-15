@@ -16,6 +16,7 @@ from sqlmodel import select
 from watchfiles import awatch
 
 from qqbot.command.registry import CommandRegistry
+from qqbot.framework.notify import publish_notify
 from qqbot.logging import get_logger
 from qqbot.plugin import Plugin
 from qqbot.plugin.loader import _register_commands, load_plugin, unload_module
@@ -277,12 +278,8 @@ class PluginManager:
             log.exception("插件目录监听异常退出")
 
     async def _notify(self, kind: str, title: str, detail: str) -> None:
-        """发布关键事件通知（经 framework.bus，供 Electron 弹 Windows 通知）。"""
-        bus = getattr(self.framework, "bus", None)
-        if bus is None:
-            return
-        with suppress(Exception):
-            await bus.publish("notify", {"kind": kind, "title": title, "detail": detail})
+        """发布关键事件通知（经 framework.bus，供 Electron 分级提示）。"""
+        await publish_notify(getattr(self.framework, "bus", None), kind, title, detail)
 
     def _changed_plugin_names(self, changes) -> set[str]:
         """从 watchfiles 变更集合提取受影响的插件目录名。"""
