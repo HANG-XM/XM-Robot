@@ -7,6 +7,7 @@
 
 import asyncio
 import time
+from collections.abc import Callable
 
 from fastapi import FastAPI, Query, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
@@ -26,7 +27,7 @@ from qqbot.api import (
 )
 from qqbot.framework.bus import EventBus
 from qqbot.framework.normalizer import MessageEvent
-from qqbot.logging import get_logger
+from qqbot.logging import get_logger, log_snapshot
 
 log = get_logger("api")
 
@@ -145,8 +146,8 @@ def create_app(
 
     @app.websocket("/ws/logs")
     async def ws_logs(websocket: WebSocket, token: str = Query(default="")) -> None:
-        """日志推送通道。"""
-        await _ws_push_handler(websocket, token, ("log.record",))
+        """日志推送通道：连接建立时先回填缓冲，再推增量。"""
+        await _ws_push_handler(websocket, token, ("log.record",), backlog=log_snapshot)
 
     @app.websocket("/ws/status")
     async def ws_status(websocket: WebSocket, token: str = Query(default="")) -> None:
@@ -156,11 +157,21 @@ def create_app(
     return app
 
 
-async def _ws_push_handler(websocket: WebSocket, token: str, topics: tuple[str, ...]) -> None:
-    await _ws_events_handler(websocket, token, topics)
+async def _ws_push_handler(
+    websocket: WebSocket,
+    token: str,
+    topics: tuple[str, ...],
+    backlog: Callable[[], list[dict]] | None = None,
+) -> None:
+    await _ws_events_handler(websocket, token, topics, backlog=backlog)
 
 
-async def _ws_events_handler(websocket: WebSocket, token: str, topics: tuple[str, ...] = WS_TOPICS) -> None:
+async def _ws_events_handler(
+    websocket: WebSocket,
+    token: str,
+    topics: tuple[str, ...] = WS_TOPICS,
+    backlog: Callable[[], list[dict]] | None = None,
+) -> None:
     # 鉴权：query 参数 ?token=xxx，失败拒绝握手
     if not auth.check_token(token):
         await websocket.close(code=_WS_UNAUTHORIZED_CODE, reason="无效的鉴权凭证")
@@ -173,8 +184,8 @@ async def _ws_events_handler(websocket: WebSocket, token: str, topics: tuple[str
         await websocket.close(code=1011)
         return
 
-    # 事件经队列转发，避免慢消费者阻塞总线
-    queue: asyncio.Queue = asyncio.Queue(maxsize=256)
+    # 事件经队列转发，避免慢消费者阻塞总线；容量需容纳日志回填（缓冲上限 500）
+    queue: asyncio.Queue = asyncio.Queue(maxsize=1024)
 
     def _make_handler(topic: str):
         async def handler(event) -> None:
@@ -188,6 +199,16 @@ async def _ws_events_handler(websocket: WebSocket, token: str, topics: tuple[str
 
     unsubs = [bus.subscribe(topic, _make_handler(topic)) for topic in topics]
     log.info("WebSocket 客户端已连接，订阅主题：{}", ", ".join(topics))
+
+    # 回填历史：订阅已完成，且此处无 await，
+    # 因此缓冲快照一定会先于任何实时事件入队（实时事件要等下一个事件循环 tick）
+    if backlog is not None:
+        for record in backlog():
+            try:
+                queue.put_nowait((topics[0], record))
+            except asyncio.QueueFull:
+                log.warning("日志回填超出队列容量，丢弃剩余历史")
+                break
 
     # 同时监听"客户端断开"与"事件到达"，断开即清理订阅
     recv_task = asyncio.create_task(websocket.receive_text())

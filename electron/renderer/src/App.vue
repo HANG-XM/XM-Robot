@@ -58,6 +58,11 @@ onMounted(async () => {
   logsConn = connectWs("/ws/logs", (msg) => {
     if (msg.type === "log.record") logsStore.add(msg.data);
   });
+  // 核心退出时日志序号空间随之重置，前端必须同步归零，
+  // 否则新核心的日志（seq 从 1 重新开始）会被去重逻辑整体丢弃
+  window.qqbot.onCoreExit(() => {
+    logsStore.resetSeq();
+  });
   // 首次运行引导：核心侧无配置文件时强制进入引导页
   try {
     const cfg = await get("/api/config");
