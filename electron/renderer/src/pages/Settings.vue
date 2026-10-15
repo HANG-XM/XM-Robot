@@ -1,7 +1,12 @@
 <script setup>
 /**
  * 设置页：基础配置 / 命令 / 窗口行为 / 外观 / 存储 / 操作。
- * 每组标题右侧标注生效方式（需重启核心 / 立即生效）。
+ * 每组标题右侧标注生效方式，判断标准只有一条：**这一组的值是否写进 config.toml**。
+ *   - 写进 config.toml → 需重启核心。load_settings() 只在核心启动时执行一次，
+ *     Dispatcher / PluginManager / QQBotClient 拿到的都是启动时的 Settings 对象，
+ *     所以每一个落盘字段都是「启动时冻结」的：appid / intents / command_prefix /
+ *     no_prefix / superusers / db_path / log_level / watch_plugins。
+ *   - 不进 config.toml（Electron 本地设置：关闭行为、主题）→ 立即生效。
  */
 import { onMounted, ref } from "vue";
 import {
@@ -240,7 +245,7 @@ async function importConfig() {
       <template #header>
         <n-space align="center" :size="8">
           <span>命令</span>
-          <n-tag size="small" type="success">立即生效</n-tag>
+          <n-tag size="small" type="warning">需重启核心</n-tag>
         </n-space>
       </template>
       <n-form label-placement="left" label-width="110">
@@ -335,7 +340,7 @@ async function importConfig() {
       <template #header>
         <n-space align="center" :size="8">
           <span>存储</span>
-          <n-tag size="small" type="success">立即生效</n-tag>
+          <n-tag size="small" type="warning">需重启核心</n-tag>
         </n-space>
       </template>
       <n-form label-placement="left" label-width="110">
@@ -381,7 +386,7 @@ async function importConfig() {
       <template #header>
         <n-space align="center" :size="8">
           <span>配置管理</span>
-          <n-tag size="small" type="success">立即生效</n-tag>
+          <n-tag size="small" type="warning">需重启核心</n-tag>
         </n-space>
       </template>
       <n-space>

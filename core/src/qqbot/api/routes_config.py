@@ -7,6 +7,7 @@ PUT 保存后需重启核心生效（前端负责提示）。
 from datetime import datetime
 from typing import Any
 
+import copy
 import json
 import tomllib
 from fastapi import APIRouter, Depends, HTTPException
@@ -23,6 +24,9 @@ log = get_logger("api.config")
 
 # 允许通过 API 读写的配置键
 _KEYS = ("appid", "secret", "intents", "command_prefix", "superusers", "db_path", "log_level", "watch_plugins")
+
+# no_prefix 表的默认值（与 Settings.no_prefix 一致）
+_NO_PREFIX_DEFAULTS = {"private": True, "group_at": True, "group_all": False}
 
 
 class NoPrefixBody(BaseModel):
@@ -143,6 +147,23 @@ def _read_config_data() -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
+def _comparable(data: dict[str, Any]) -> dict[str, Any]:
+    """`need_restart` 的比较基准：把「同一有效值的不同写法」归一化后**整体比较**。
+
+    与 `GET /api/config` 共用同一套归一化（`to_superuser_list` + `_NO_PREFIX_DEFAULTS`），
+    但**保留 secret 原文** —— 读接口出于脱敏只暴露「是否已设置」，而改 secret 同样需要重启。
+    本函数的返回值只用于内部比较，不返回给前端。
+
+    为什么不做「按字段手工列举」：那样每加一个配置键都要人工补一次，而漏补的表现是
+    「改了配置却不说要重启」，用户只会以为功能坏了 —— appid / command_prefix / no_prefix /
+    intents / db_path / log_level 六个字段就是这么漏掉的。整体比较没有这个问题。
+    """
+    d = copy.deepcopy(data)
+    d["superusers"] = to_superuser_list(d.get("superusers"))
+    d["no_prefix"] = {**_NO_PREFIX_DEFAULTS, **(d.get("no_prefix") or {})}
+    return d
+
+
 @router.get("/api/config")
 async def get_config() -> dict:
     """读取当前配置；secret 只返回是否已设置，不回传明文。
@@ -152,12 +173,7 @@ async def get_config() -> dict:
     data = _read_config_data()
     result = {k: data.get(k) for k in _KEYS if k != "secret" and k in data}
     result["secret_set"] = bool(data.get("secret"))
-    result["no_prefix"] = {
-        "private": True,
-        "group_at": True,
-        "group_all": False,
-        **(data.get("no_prefix") or {}),
-    }
+    result["no_prefix"] = {**_NO_PREFIX_DEFAULTS, **(data.get("no_prefix") or {})}
     result["superusers"] = to_superuser_list(data.get("superusers"))
     result["config_exists"] = CONFIG_PATH.exists() and _has_credential(data)
     return result
@@ -167,15 +183,17 @@ async def get_config() -> dict:
 async def put_config(body: ConfigBody) -> dict:
     """合并写入 config/config.toml。secret 为空不覆盖。
 
-    若 appid/secret 从空变为非空，返回 need_restart=true。
+    若配置的有效内容发生变化，返回 need_restart=true —— `load_settings()` 只在核心启动时
+    执行一次，`Dispatcher` / `PluginManager` / `QQBotClient` 拿到的都是启动时的 `Settings`，
+    所以**任何落盘字段的改动都需要重启才能生效**（含 appid / command_prefix / no_prefix /
+    intents / db_path / log_level）。判据见 `_comparable`。
+
     配置文件损坏时按空配置处理：保存后整体覆盖，即完成修复（覆盖前先备份原文）。
     """
     _backup_broken_config()
-    data = _read_config_data()
-
-    old_has_credential = _has_credential(data)
-    old_watch_plugins = bool(data.get("watch_plugins", False))
-    old_superusers = to_superuser_list(data.get("superusers"))
+    before = _read_config_data()
+    # 深拷贝：no_prefix 是原地合并，浅拷贝会连带改掉 before，导致比较结果永远相等
+    data = copy.deepcopy(before)
 
     updates = body.model_dump(exclude_none=True)
     if not updates.get("secret"):
@@ -206,12 +224,7 @@ async def put_config(body: ConfigBody) -> dict:
     CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
     CONFIG_PATH.write_text(raw, encoding="utf-8")
 
-    new_has_credential = _has_credential(data)
-    new_superusers = to_superuser_list(data.get("superusers"))
-    # 需重启：凭据从空变为非空，或 watch_plugins 开关发生变化，或 superusers 名单变化
-    need_restart = (new_has_credential and not old_has_credential) or (
-        bool(data.get("watch_plugins", False)) != old_watch_plugins
-    ) or (new_superusers != old_superusers)
+    need_restart = _comparable(data) != _comparable(before)
     return {"saved": True, "need_restart": need_restart}
 
 
