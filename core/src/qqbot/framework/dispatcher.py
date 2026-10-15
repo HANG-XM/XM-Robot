@@ -70,7 +70,7 @@ class Dispatcher:
                 ))
                 session.commit()
         except Exception:
-            log.debug("消息写库失败（不影响分发）", exc_info=True)
+            log.warning("消息写库失败（不影响分发）", exc_info=True)
 
         # c. 发布到总线（WebSocket 推送器订阅 message.received）
         await self.bus.publish("message.received", event)

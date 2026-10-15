@@ -5,6 +5,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+from loguru import logger
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
 from sqlmodel import Session, SQLModel, create_engine
@@ -40,9 +41,11 @@ def _ensure_message_columns(engine: Engine) -> None:
                         text("UPDATE messages SET timestamp = created_at WHERE timestamp = 0")
                     )
                 conn.commit()
-            except OperationalError:
-                # 并发或异常场景：忽略，下次启动重试
-                pass
+            except OperationalError as e:
+                # 并发或异常场景：本次跳过，下次启动重试
+                logger.warning(
+                    "messages 表迁移失败（列 {}），本次跳过、下次启动重试：{}", column, e
+                )
 
 
 def init_db(path: str | Path) -> Engine:

@@ -99,7 +99,7 @@ class PluginManager:
                     )
                 ).all()
         except Exception:
-            log.debug("读取插件 KV 配置失败（保留 toml 默认）：{}", plugin.name, exc_info=True)
+            log.warning("读取插件 KV 配置失败（保留 toml 默认）：{}", plugin.name, exc_info=True)
             plugin.config = dict(defaults)
             return
         merged = dict(defaults)

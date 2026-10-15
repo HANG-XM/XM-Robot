@@ -10,6 +10,18 @@ EVENT_GROUP_AT = "GROUP_AT_MESSAGE_CREATE"
 EVENT_GROUP = "GROUP_MESSAGE_CREATE"
 
 
+def scene_from_event_type(event_type: str, group_openid: str | None = None) -> str:
+    """按事件类型判定消息场景（框架内唯一权威规则）。
+
+    event_type 缺失（旧库迁移出的历史行为空串）时，退回 group_openid 兜底。
+    """
+    if event_type in (EVENT_GROUP_AT, EVENT_GROUP):
+        return "group"
+    if event_type == EVENT_C2C:
+        return "c2c"
+    return "group" if group_openid else "c2c"
+
+
 def _parse_timestamp(value: Any) -> int:
     """把 RFC3339 时间字符串解析为 Unix 秒，失败则取当前时间。"""
     if isinstance(value, (int, float)):

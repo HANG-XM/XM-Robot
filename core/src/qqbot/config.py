@@ -100,13 +100,24 @@ class Settings(BaseSettings):
         }
 
 
+def _degraded_settings() -> Settings:
+    """降级实例：完全绕开配置源链，字段取默认值并标记加载失败。
+
+    构造必须走 model_construct：实测 pydantic-settings 2.15 的 model_validate
+    同样会合并磁盘 toml 源（字段类型损坏时二次抛错），不能用于降级路径。
+    """
+    settings = Settings.model_construct()
+    settings.config_load_failed = True
+    return settings
+
+
 def load_settings() -> Settings:
     """加载核心配置（config/config.toml，环境变量可覆盖）。
 
-    文件损坏时降级为默认配置（空 appid/secret），记录含错误位置的 ERROR 日志，
-    并标记 config_load_failed=True 供 /api/status 暴露给前端。
-    损坏包含两类：文件读不了/解析不了（语法/编码/IO），以及
-    合法 TOML 但字段类型不符（如 appid = 123）——后者由 Settings 校验抛出。
+    文件损坏时降级为默认配置（空 appid/secret），标记 config_load_failed=True
+    供 /api/status 暴露给前端。两类失败形态分开记录，修复动作不同：
+    语法/编码/IO → 文件本身坏了，必须改文件；
+    字段校验失败 → 文件语法正常、个别字段值不合法（也可能来自 QQBOT_* 环境变量）。
     """
     if CONFIG_PATH.exists():
         try:
@@ -114,15 +125,19 @@ def load_settings() -> Settings:
             # 合法 TOML 但字段类型损坏（如 appid = 123）在此处由 pydantic 校验抛出：
             # Settings() 必须留在 try 内，否则异常冒泡会导致核心在打印握手行前退出
             return Settings()
-        except (*_CONFIG_ERRORS, ValidationError) as e:
+        except _CONFIG_ERRORS as e:
             logger.error(
-                "配置文件损坏：{}（{}）。已使用默认配置启动，可通过设置页导入合法配置修复",
+                "配置文件无法读取或解析（语法/编码/IO）：{} → {}。已使用默认配置启动，"
+                "请检查文件内容后通过设置页导入合法配置修复",
                 CONFIG_PATH, e,
             )
-            # 降级构造必须完全绕开配置源链：实测 pydantic-settings 2.15 的
-            # model_validate 同样会合并磁盘 toml 源（损坏字段类型时二次抛错），
-            # model_construct 用字段默认值直接建实例，不触发任何源与校验
-            settings = Settings.model_construct()
-            settings.config_load_failed = True
-            return settings
+            return _degraded_settings()
+        except ValidationError as e:
+            logger.error(
+                "配置文件字段校验失败（TOML 语法正常，是个别字段值不合法，如 appid = 123 缺引号）："
+                "{} → {}。若设置了 QQBOT_* 环境变量，请一并检查其类型。"
+                "已使用默认配置启动，可通过设置页导入合法配置修复",
+                CONFIG_PATH, e,
+            )
+            return _degraded_settings()
     return Settings()

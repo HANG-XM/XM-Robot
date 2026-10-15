@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlmodel import select
 
 from qqbot.api import auth
+from qqbot.framework.normalizer import scene_from_event_type
 from qqbot.storage import models
 from qqbot.storage.db import get_session
 
@@ -31,7 +32,7 @@ async def recent_messages(limit: int = Query(default=100, ge=1, le=500)) -> dict
                     "group_openid": r.group_openid,
                     "content": r.content,
                     "message_type": r.message_type,
-                    "message_scene": "group" if r.group_openid else "c2c",
+                    "message_scene": scene_from_event_type(r.event_type, r.group_openid),
                     "timestamp": r.timestamp,
                 }
                 for r in rows
