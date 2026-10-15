@@ -4,6 +4,7 @@ PUT 保存后需重启核心生效（前端负责提示）。
 另提供 config.toml 全量导出/导入接口。
 """
 
+from datetime import datetime
 from typing import Any
 
 import tomllib
@@ -13,8 +14,11 @@ from pydantic import BaseModel, ConfigDict, SecretStr, ValidationError
 
 from qqbot.api import auth
 from qqbot.config import CONFIG_PATH, NoPrefixConfig
+from qqbot.logging import get_logger
 
 router = APIRouter(dependencies=[Depends(auth.verify_token)])
+
+log = get_logger("api.config")
 
 # 允许通过 API 读写的配置键
 _KEYS = ("appid", "secret", "intents", "command_prefix", "superusers", "db_path", "log_level", "watch_plugins")
@@ -75,6 +79,40 @@ def _has_credential(data: dict[str, Any]) -> bool:
 _CONFIG_ERRORS = (tomllib.TOMLDecodeError, UnicodeDecodeError, OSError)
 
 
+def _backup_broken_config() -> str | None:
+    """若 config.toml 存在但无法解析，先把原文原样备份，返回备份文件名。
+
+    典型损坏是「末尾多了个引号」，前面的 appid/secret 其实完好；覆盖前留档，
+    用户才有机会人工救回。备份走字节写入，因此编码损坏也能完整保留。
+    """
+    if not CONFIG_PATH.exists():
+        return None
+    try:
+        raw = CONFIG_PATH.read_bytes()
+    except OSError:
+        return None
+    try:
+        tomllib.loads(raw.decode("utf-8"))
+    except _CONFIG_ERRORS:
+        pass
+    else:
+        return None  # 可正常解析，无需备份
+
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    bak = CONFIG_PATH.parent / f"{CONFIG_PATH.name}.bak-{stamp}"
+    idx = 1
+    while bak.exists():  # 同一秒内连续损坏也不覆盖既有备份
+        bak = CONFIG_PATH.parent / f"{CONFIG_PATH.name}.bak-{stamp}-{idx}"
+        idx += 1
+    try:
+        bak.write_bytes(raw)
+    except OSError as e:
+        log.warning("配置备份失败，继续保存：{}", e)
+        return None
+    log.warning("检测到配置文件无法解析，原文已备份到 {}", bak.name)
+    return bak.name
+
+
 def _read_config_data() -> dict[str, Any]:
     """读取现有 config.toml；文件损坏时返回空 dict（降级），保证 UI 仍可读写修复。"""
     if not CONFIG_PATH.exists():
@@ -110,8 +148,9 @@ async def put_config(body: ConfigBody) -> dict:
     """合并写入 config/config.toml。secret 为空不覆盖。
 
     若 appid/secret 从空变为非空，返回 need_restart=true。
-    配置文件损坏时按空配置处理：保存后整体覆盖，即完成修复。
+    配置文件损坏时按空配置处理：保存后整体覆盖，即完成修复（覆盖前先备份原文）。
     """
+    _backup_broken_config()
     data = _read_config_data()
 
     old_has_credential = _has_credential(data)
@@ -215,6 +254,7 @@ async def import_config(body: ImportBody):
             status_code=400,
             content={"ok": False, "error": f"配置字段校验失败：{_format_validation_errors(body.content, e)}"},
         )
+    _backup_broken_config()
     CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
     CONFIG_PATH.write_text(body.content, encoding="utf-8")
     return {"ok": True, "need_restart": True}
