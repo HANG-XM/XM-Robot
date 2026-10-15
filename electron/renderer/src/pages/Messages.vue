@@ -1,13 +1,11 @@
 <script setup>
-import { onMounted, onUnmounted, ref } from "vue";
+import { onMounted, ref } from "vue";
 import { NCard, NDataTable, NRadioButton, NRadioGroup, NSpace } from "naive-ui";
 import MessageBubble from "../components/MessageBubble.vue";
-import { connectWs } from "../api/ws";
 import { useMessagesStore } from "../stores/messages";
 
 const store = useMessagesStore();
 const view = ref("bubble"); // bubble / table
-let conn = null;
 
 const columns = [
   {
@@ -26,13 +24,12 @@ const columns = [
   { title: "内容", key: "content" },
 ];
 
+// 数据由 App.vue 常驻 /ws/events 写入 store；进入页面时为空则拉一次历史
 onMounted(() => {
-  conn = connectWs("/ws/events", (msg) => {
-    if (msg.type === "message.received") store.add(msg.data);
-    if (msg.type === "notify") window.qqbot.sendNotify(msg.data);
-  });
+  if (store.list.length === 0) {
+    store.fetchRecent(100).catch(() => {});
+  }
 });
-onUnmounted(() => conn?.close());
 </script>
 
 <template>

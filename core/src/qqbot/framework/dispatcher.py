@@ -53,10 +53,29 @@ class Dispatcher:
         # a. 创建被动回复上下文（决定该 msg_id 的可用次数与有效期）
         self.reply_manager.create_context(event.msg_id, event.event_type, event.message_scene)
 
-        # b. 发布到总线（WebSocket 推送器订阅 message.received）
+        # b. 写入 messages 表（历史回填数据源；DB 未初始化/写库失败不影响分发）
+        try:
+            from qqbot.storage import models as storage_models
+            from qqbot.storage.db import get_session
+
+            with get_session() as session:
+                session.add(storage_models.Message(
+                    msg_id=event.msg_id,
+                    event_type=event.event_type,
+                    user_openid=event.user_openid,
+                    group_openid=event.group_openid,
+                    content=event.content,
+                    message_type=event.message_type,
+                    timestamp=event.timestamp,
+                ))
+                session.commit()
+        except Exception:
+            log.debug("消息写库失败（不影响分发）", exc_info=True)
+
+        # c. 发布到总线（WebSocket 推送器订阅 message.received）
         await self.bus.publish("message.received", event)
 
-        # c. 按规则判断是否尝试匹配命令
+        # d. 按规则判断是否尝试匹配命令
         if self.plugin_manager is None or self.settings is None:
             return DispatchResult()
         if not self._should_match_command(event):
@@ -75,7 +94,7 @@ class Dispatcher:
             log.info("插件已禁用，跳过命令：plugin={} command={}", cmd.plugin_name, name)
             return DispatchResult(error=f"插件已禁用：{cmd.plugin_name}")
 
-        # d. 构造插件上下文
+        # e. 构造插件上下文
         plugin = self.plugin_manager.plugins.get(cmd.plugin_name)
         declared = getattr(plugin, "permissions", []) if plugin else []
         ctx = PluginContext(
@@ -86,7 +105,7 @@ class Dispatcher:
         )
         ctx.args = args
 
-        # e. 权限检查：不足时回复提示（回复失败静默，避免二次异常）
+        # f. 权限检查：不足时回复提示（回复失败静默，避免二次异常）
         if not permission.check(event.user_openid, cmd.permission, self.settings):
             log.warning(
                 "命令权限不足：user={} command={} 需要 {}",
@@ -98,7 +117,7 @@ class Dispatcher:
                 log.debug("权限不足提示回复失败", exc_info=True)
             return DispatchResult(error="权限不足")
 
-        # f. 执行命令处理器：插件异常仅记录，不崩溃主流程
+        # g. 执行命令处理器：插件异常仅记录，不崩溃主流程
         try:
             await cmd.handler(ctx)
         except Exception as e:

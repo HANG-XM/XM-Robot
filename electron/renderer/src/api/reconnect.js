@@ -22,7 +22,13 @@ export async function reconnect() {
   // 3. 清空 stores 里的旧数据
   useMessagesStore().list = [];
   useLogsStore().list = [];
-  // 4. 重建所有现有 WebSocket（/ws/events /ws/logs /ws/status）
+  // 4. 重建所有现有 WebSocket（/ws/events /ws/logs）
   reconnectAllWs();
+  // 5. 历史回填（失败不阻塞重建）
+  try {
+    await useMessagesStore().fetchRecent(100);
+  } catch {
+    // 核心暂不可达：跳过
+  }
   return info;
 }

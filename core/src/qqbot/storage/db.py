@@ -1,15 +1,48 @@
 """SQLite 存储初始化与会话管理。"""
 
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+from sqlalchemy import text
 from sqlalchemy.engine import Engine
 from sqlmodel import Session, SQLModel, create_engine
 
 from . import models  # noqa: F401  # 导入以注册所有表
 
 _engine: Engine | None = None
+
+# 旧库缺列的轻量迁移：messages 表新增列（create_all 不会 ALTER 已存在的表）
+_MESSAGE_MIGRATIONS: dict[str, str] = {
+    "event_type": "VARCHAR DEFAULT ''",
+    "message_type": "INTEGER DEFAULT 0",
+    "timestamp": "INTEGER DEFAULT 0",
+}
+
+
+def _ensure_message_columns(engine: Engine) -> None:
+    """为旧版 messages 表补充新增列（已存在则跳过），timestamp 用当前时间回填。"""
+    from sqlalchemy.exc import OperationalError
+
+    with engine.connect() as conn:
+        existing = {
+            row[1]
+            for row in conn.execute(text("PRAGMA table_info(messages)")).fetchall()
+        }
+        for column, ddl in _MESSAGE_MIGRATIONS.items():
+            if column in existing:
+                continue
+            try:
+                conn.execute(text(f"ALTER TABLE messages ADD COLUMN {column} {ddl}"))
+                if column == "timestamp":
+                    conn.execute(
+                        text("UPDATE messages SET timestamp = created_at WHERE timestamp = 0")
+                    )
+                conn.commit()
+            except OperationalError:
+                # 并发或异常场景：忽略，下次启动重试
+                pass
 
 
 def init_db(path: str | Path) -> Engine:
@@ -22,6 +55,7 @@ def init_db(path: str | Path) -> Engine:
         connect_args={"check_same_thread": False},
     )
     SQLModel.metadata.create_all(_engine)
+    _ensure_message_columns(_engine)
     return _engine
 
 

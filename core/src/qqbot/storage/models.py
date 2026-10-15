@@ -75,13 +75,16 @@ class AuditLog(SQLModel, table=True):
 
 
 class Message(SQLModel, table=True):
-    """消息记录表：供存储清理 API 使用。"""
+    """消息记录表：供存储清理 API 与前端历史回填（/api/messages/recent）使用。"""
 
     __tablename__ = "messages"
 
     id: int | None = Field(default=None, primary_key=True)
     msg_id: str | None = None
+    event_type: str = ""  # 事件类型，如 GROUP_AT_MESSAGE_CREATE
     user_openid: str | None = None
     group_openid: str | None = None
     content: str = ""
-    created_at: int = Field(default_factory=_now)
+    message_type: int = 0
+    timestamp: int = Field(default_factory=_now)  # 消息事件时间戳（秒）
+    created_at: int = Field(default_factory=_now)  # 入库时间戳（秒）

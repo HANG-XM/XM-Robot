@@ -1,4 +1,4 @@
-﻿# 打包 Python 核心为 onedir 目录（dist/qqbot-core/），并复制到 Electron resources 目录。
+﻿﻿# 打包 Python 核心为 onedir 目录（dist/qqbot-core/），并复制到 Electron resources 目录。
 # 用法：powershell -ExecutionPolicy Bypass -File core/build_core.ps1
 
 $ErrorActionPreference = "Stop"

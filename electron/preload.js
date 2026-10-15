@@ -7,8 +7,18 @@ const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("qqbot", {
   /** 获取核心握手信息 { port, token }；未就绪时为 null */
   getCoreInfo: () => ipcRenderer.invoke("get-core-info"),
-  /** 核心就绪回调（核心每次启动/重启后触发） */
-  onCoreReady: (cb) => ipcRenderer.on("core-ready", (_e, info) => cb(info)),
+  /** 核心就绪回调（核心每次启动/重启后触发）；返回 off 函数用于注销 */
+  onCoreReady: (cb) => {
+    const listener = (_e, info) => cb(info);
+    ipcRenderer.on("core-ready", listener);
+    return () => ipcRenderer.removeListener("core-ready", listener);
+  },
+  /** 核心进程退出回调（重启间隙广播）；返回 off 函数用于注销 */
+  onCoreExit: (cb) => {
+    const listener = (_e, payload) => cb(payload);
+    ipcRenderer.on("core-exit", listener);
+    return () => ipcRenderer.removeListener("core-exit", listener);
+  },
   /** 主进程通知回调（含分级：payload = { level, title, body }） */
   onNotification: (cb) => ipcRenderer.on("notify", (_e, payload) => cb(payload)),
   /** 渲染进程请求主进程转发通知（critical 弹系统通知，其余 UI 内提示） */

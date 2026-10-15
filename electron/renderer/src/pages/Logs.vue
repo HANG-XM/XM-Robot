@@ -1,13 +1,10 @@
 <script setup>
-import { onMounted, onUnmounted } from "vue";
 import { NButton, NCard, NInput, NSelect, NSpace, useMessage } from "naive-ui";
 import LogView from "../components/LogView.vue";
-import { connectWs } from "../api/ws";
 import { useLogsStore } from "../stores/logs";
 
 const store = useLogsStore();
 const message = useMessage();
-let conn = null;
 
 const levelOptions = [
   { label: "全部", value: "ALL" },
@@ -27,13 +24,6 @@ function exportLogs() {
   URL.revokeObjectURL(a.href);
   message.success("日志已导出");
 }
-
-onMounted(() => {
-  conn = connectWs("/ws/logs", (msg) => {
-    if (msg.type === "log.record") store.add(msg.data);
-  });
-});
-onUnmounted(() => conn?.close());
 </script>
 
 <template>

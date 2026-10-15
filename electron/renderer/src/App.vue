@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
 import { darkTheme, NConfigProvider, NDialogProvider, NLayout, NLayoutSider, NLayoutContent, NMessageProvider } from "naive-ui";
 import SideBar from "./components/SideBar.vue";
 import Dashboard from "./pages/Dashboard.vue";
@@ -11,7 +11,10 @@ import Settings from "./pages/Settings.vue";
 import Setup from "./pages/Setup.vue";
 import About from "./pages/About.vue";
 import { get } from "./api/client";
+import { connectWs } from "./api/ws";
 import { useBotStore } from "./stores/bot";
+import { useMessagesStore } from "./stores/messages";
+import { useLogsStore } from "./stores/logs";
 
 const pages = { dashboard: Dashboard, messages: Messages, plugins: Plugins, logs: Logs, active: Active, settings: Settings, setup: Setup, about: About };
 const currentPage = ref("dashboard");
@@ -32,8 +35,29 @@ function setTheme(mode) {
 }
 
 const bot = useBotStore();
+const messagesStore = useMessagesStore();
+const logsStore = useLogsStore();
+
+// 应用级常驻 WebSocket：/ws/events 与 /ws/logs 随 App 生命周期存在，
+// 页面切换不断开（消息/日志由 store 供所有页面消费，离开页面不再丢失）
+let eventsConn = null;
+let logsConn = null;
+
 onMounted(async () => {
   await bot.init();
+  // 先回填历史再连 WS：增量与回填不交错
+  try {
+    await messagesStore.fetchRecent(100);
+  } catch {
+    // 核心暂不可达或无历史：跳过回填
+  }
+  eventsConn = connectWs("/ws/events", (msg) => {
+    if (msg.type === "message.received") messagesStore.addFromWs(msg.data);
+    if (msg.type === "notify") window.qqbot.sendNotify(msg.data);
+  });
+  logsConn = connectWs("/ws/logs", (msg) => {
+    if (msg.type === "log.record") logsStore.add(msg.data);
+  });
   // 首次运行引导：核心侧无配置文件时强制进入引导页
   try {
     const cfg = await get("/api/config");
@@ -41,6 +65,11 @@ onMounted(async () => {
   } catch {
     // 核心暂不可达：保持默认页
   }
+});
+
+onUnmounted(() => {
+  eventsConn?.close();
+  logsConn?.close();
 });
 </script>
 

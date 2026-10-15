@@ -15,7 +15,15 @@ from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from qqbot import __version__
-from qqbot.api import auth, routes_about, routes_config, routes_plugins, routes_status, routes_storage
+from qqbot.api import (
+    auth,
+    routes_about,
+    routes_config,
+    routes_messages,
+    routes_plugins,
+    routes_status,
+    routes_storage,
+)
 from qqbot.framework.bus import EventBus
 from qqbot.framework.normalizer import MessageEvent
 from qqbot.logging import get_logger
@@ -128,6 +136,7 @@ def create_app(
     app.include_router(routes_plugins.router)
     app.include_router(routes_about.router)
     app.include_router(routes_storage.router)
+    app.include_router(routes_messages.router)
 
     @app.websocket("/ws/events")
     async def ws_events(websocket: WebSocket, token: str = Query(default="")) -> None:

@@ -8,10 +8,26 @@ import axios from "axios";
 let core = null; // { port, token }
 let http = null;
 let readyPromise = null;
+let readyResolver = null; // 当前 initClient 等待的 resolver
+let offReady = null; // onCoreReady 监听器 off 句柄（模块级只注册一次，防累积）
+
+/** 常驻 core-ready 监听：setup 并 resolve 当前等待中的 initClient。 */
+function ensureReadyListener() {
+  if (offReady) return;
+  offReady = window.qqbot.onCoreReady((info) => {
+    setup(info);
+    if (readyResolver) {
+      const resolve = readyResolver;
+      readyResolver = null;
+      resolve(info);
+    }
+  });
+}
 
 /** 等待核心握手（preload 暴露的 getCoreInfo/onCoreReady）。 */
 export function initClient() {
   if (readyPromise) return readyPromise;
+  ensureReadyListener();
   readyPromise = new Promise(async (resolve) => {
     // 渲染进程可能晚于核心启动：先尝试直接拿
     const cached = await window.qqbot.getCoreInfo();
@@ -20,10 +36,7 @@ export function initClient() {
       resolve(cached);
       return;
     }
-    window.qqbot.onCoreReady((info) => {
-      setup(info);
-      resolve(info);
-    });
+    readyResolver = resolve; // 等待下一次 core-ready 广播
   });
   return readyPromise;
 }
@@ -45,11 +58,13 @@ export function getCore() {
   return core;
 }
 
-/** 核心重启后重置（主进程广播 core-exit 时调用）。 */
+/** 核心重启后重置（主进程广播 core-exit 时调用）。
+ *  onCoreReady 监听器保持常驻，不重复注册（防监听器累积）。 */
 export function resetClient() {
   core = null;
   http = null;
   readyPromise = null;
+  readyResolver = null;
 }
 
 async function ensure() {
