@@ -84,9 +84,10 @@ async def disable_plugin(name: str, request: Request) -> dict:
 @router.post("/api/plugins/{name}/reload")
 async def reload_plugin(name: str, request: Request) -> dict:
     pm = _plugin_manager(request)
-    _get_plugin(pm, name)
-    await pm.reload(name)
-    return {"ok": True}
+    if name not in pm.plugins:
+        return {"ok": False, "error": f"插件不存在：{name}"}
+    # reload 内部失败回滚保留旧实例，result 为 {"ok": bool, "error": ...}
+    return await pm.reload(name)
 
 
 @router.get("/api/plugins/{name}/config")
@@ -110,6 +111,8 @@ async def put_plugin_config(name: str, body: dict[str, Any], request: Request) -
     _get_plugin(pm, name)
     kv = KVStore(f"plugin_config:{name}", storage_db)
     kv.set("config", body)
+    # 重新合并 KV 到运行中的插件实例，保存即生效（无需手动重载）
+    pm.refresh_plugin_config(name)
     return {"ok": True}
 
 

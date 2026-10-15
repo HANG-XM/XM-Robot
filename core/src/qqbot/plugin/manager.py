@@ -6,16 +6,21 @@
 """
 
 import asyncio
+import json
+import sys
 from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
+from sqlmodel import select
 from watchfiles import awatch
 
 from qqbot.command.registry import CommandRegistry
 from qqbot.logging import get_logger
 from qqbot.plugin import Plugin
-from qqbot.plugin.loader import load_plugin, unload_module
+from qqbot.plugin.loader import _register_commands, load_plugin, unload_module
+from qqbot.storage import db as storage_db
+from qqbot.storage import models as storage_models
 
 log = get_logger("plugin.manager")
 
@@ -33,6 +38,10 @@ class PluginManager:
         self.command_registry = CommandRegistry()
         self.plugins: dict[str, Plugin] = {}
         self._enabled: dict[str, bool] = {}
+        # 插件名 -> 实际目录（目录名可与 plugin.toml 的 name 不同）
+        self.plugin_dirs: dict[str, Path] = {}
+        # 插件名 -> plugin.toml [config] 默认值（KV 合并前的基线）
+        self._config_defaults: dict[str, dict] = {}
         self._watch_task: asyncio.Task | None = None
         self._watch_enabled = watch_plugins
 
@@ -50,7 +59,10 @@ class PluginManager:
     async def _load_one(self, plugin_dir: Path) -> Plugin | None:
         try:
             plugin = load_plugin(plugin_dir, self.framework, self.command_registry)
+            self._config_defaults[plugin.name] = dict(plugin.config or {})
+            self._apply_kv_config(plugin)
             self.plugins[plugin.name] = plugin
+            self.plugin_dirs[plugin.name] = plugin_dir
             self._enabled.setdefault(plugin.name, True)
             await plugin.on_load(self.framework)
             return plugin
@@ -68,6 +80,45 @@ class PluginManager:
             unload_module(name)
         self.plugins.clear()
         self._enabled.clear()
+        self.plugin_dirs.clear()
+        self._config_defaults.clear()
+
+    # ---------- 配置（KV 覆盖 toml 默认） ----------
+
+    def _apply_kv_config(self, plugin: Plugin) -> None:
+        """把 KVStore("plugin_config:" + name) 的配置合并进 plugin.config。
+
+        plugin.toml 的 [config] 作为默认值，KV 覆盖优先；KV 读取失败保留默认值。
+        """
+        defaults = self._config_defaults.get(plugin.name) or {}
+        try:
+            with storage_db.get_session() as session:
+                rows = session.exec(
+                    select(storage_models.KVStore).where(
+                        storage_models.KVStore.namespace == f"plugin_config:{plugin.name}"
+                    )
+                ).all()
+        except Exception:
+            log.debug("读取插件 KV 配置失败（保留 toml 默认）：{}", plugin.name, exc_info=True)
+            plugin.config = dict(defaults)
+            return
+        merged = dict(defaults)
+        for row in rows:
+            try:
+                value = json.loads(row.value)
+            except (json.JSONDecodeError, TypeError):
+                value = row.value
+            if row.key == "config" and isinstance(value, dict):
+                merged.update(value)
+            else:
+                merged[row.key] = value
+        plugin.config = merged
+
+    def refresh_plugin_config(self, name: str) -> None:
+        """配置保存后重新合并 KV 到运行中的插件实例（无需重载插件）。"""
+        plugin = self.plugins.get(name)
+        if plugin is not None:
+            self._apply_kv_config(plugin)
 
     # ---------- 启停 ----------
 
@@ -84,24 +135,72 @@ class PluginManager:
         self._enabled[name] = False
         log.info("插件已禁用：{}", name)
 
-    async def reload(self, name: str) -> None:
-        """热重载：卸载旧实例（含命令与模块）后重新加载，保留启停状态。"""
+    async def reload(self, name: str) -> dict:
+        """热重载：先加载新实例到临时变量，成功才替换，失败保留旧实例。
+
+        返回 {"ok": bool, "error": str|None}。目录名可与插件名不同（按
+        self.plugin_dirs 记录的真实目录加载）；重载后插件改名则以新名保留。
+        """
         self._require_plugin(name)
+        plugin_dir = self.plugin_dirs.get(name)
+        if plugin_dir is None or not plugin_dir.is_dir():
+            return {"ok": False, "error": f"插件目录不存在：{plugin_dir}"}
+        old = self.plugins[name]
         enabled = self._enabled.get(name, True)
-        old = self.plugins.pop(name)
+        # 快照现有插件模块，供失败时完整回滚
+        before_modules = {
+            k: v for k, v in sys.modules.items() if k.startswith("qqbot_plugin_")
+        }
+
+        # a. 先尝试加载新插件到临时变量（加载异常时注册表未被污染，回滚模块后返回）
+        try:
+            new_plugin = load_plugin(plugin_dir, self.framework, self.command_registry)
+        except Exception as e:
+            self._restore_modules(before_modules)
+            log.exception("插件重载失败（已保留旧实例）：{}", name)
+            return {"ok": False, "error": repr(e)}
+
+        new_name = new_plugin.name
+        self._config_defaults[new_name] = dict(new_plugin.config or {})
+        self._apply_kv_config(new_plugin)
+
+        # b. on_load 失败：注销新命令、恢复旧命令与旧模块，保留旧实例
+        try:
+            await new_plugin.on_load(self.framework)
+        except Exception as e:
+            self.command_registry.unregister_plugin(new_name)
+            _register_commands(old, name, self.command_registry)
+            self._restore_modules(before_modules)
+            log.exception("插件 on_load 失败（已回滚保留旧实例）：{}", name)
+            return {"ok": False, "error": repr(e)}
+
+        # c. 加载成功：卸载旧实例并替换
         try:
             await old.on_unload()
         except Exception:
             log.exception("插件卸载钩子异常：{}", name)
-        self.command_registry.unregister_plugin(name)
-        unload_module(name)
+        if new_name != name:
+            self.command_registry.unregister_plugin(name)
+            unload_module(name)
+            self.plugins.pop(name, None)
+            self.plugin_dirs.pop(name, None)
+            self._enabled.pop(name, None)
+            self._config_defaults.pop(name, None)
+        self.plugins[new_name] = new_plugin
+        self.plugin_dirs[new_name] = plugin_dir
+        self._enabled[new_name] = enabled
+        log.info("插件重载完成：{}（目录：{}）", new_name, plugin_dir.name)
+        return {"ok": True}
 
-        plugin_dir = self.plugins_dir / name
-        # 加载失败时插件处于缺失状态，需重新 load_all 或再次 reload
-        plugin = await self._load_one(plugin_dir)
-        if plugin is not None:
-            self._enabled[plugin.name] = enabled
-            log.info("插件重载完成：{}", name)
+    @staticmethod
+    def _restore_modules(before_modules: dict[str, Any]) -> None:
+        """把 sys.modules 中的插件模块恢复到快照状态（移除新增、还原被覆盖）。"""
+        for key in [k for k in list(sys.modules) if k.startswith("qqbot_plugin_")]:
+            if key in before_modules:
+                if sys.modules[key] is not before_modules[key]:
+                    sys.modules[key] = before_modules[key]
+            else:
+                sys.modules.pop(key, None)
 
     def _require_plugin(self, name: str) -> Plugin:
         plugin = self.plugins.get(name)
@@ -148,12 +247,23 @@ class PluginManager:
     async def _watch_loop(self) -> None:
         try:
             async for changes in awatch(self.plugins_dir, debounce=500, recursive=True):
-                names = self._changed_plugin_names(changes)
-                for name in sorted(names):
-                    if name not in self.plugins:
+                dir_names = self._changed_plugin_names(changes)
+                for dir_name in sorted(dir_names):
+                    # 目录名 -> 插件名（目录名可与 plugin.toml 的 name 不同）
+                    name = next(
+                        (n for n, d in self.plugin_dirs.items() if d.name == dir_name),
+                        None,
+                    )
+                    if name is None:
                         continue
                     try:
-                        await self.reload(name)
+                        result = await self.reload(name)
+                        if not result.get("ok"):
+                            log.error("插件热重载失败：{}：{}", name, result.get("error"))
+                            await self._notify(
+                                "plugin_reload_failed", "插件重载失败",
+                                f"{name}: {result.get('error')}",
+                            )
                     except Exception as e:
                         log.exception("插件热重载失败：{}", name)
                         await self._notify("plugin_reload_failed", "插件重载失败", f"{name}: {e!r}")

@@ -12,6 +12,7 @@
 import asyncio
 import contextlib
 import time
+import weakref
 from datetime import date
 from typing import Any
 
@@ -49,6 +50,10 @@ class ActiveMessageService:
         self._c2c_sem = asyncio.Semaphore(10)   # 单聊并发上限（10 QPS）
         self._group_sem = asyncio.Semaphore(1)  # 群聊并发上限（60 QPM，约 1/秒）
         self._last_sent: dict[str, float] = {}  # target_id -> 上次发送时间（monotonic）
+        # target_id -> 单关系互斥锁（弱引用：无协程引用时自动回收，避免无界增长）
+        self._relation_locks: weakref.WeakValueDictionary[str, asyncio.Lock] = (
+            weakref.WeakValueDictionary()
+        )
         self._relation_interval = 3.0           # 单关系 20 QPM，间隔 >= 3 秒
         self._max_retries = 3                   # 429 指数退避最大重试次数
 
@@ -127,17 +132,30 @@ class ActiveMessageService:
         msg_type: int,
         sem: asyncio.Semaphore,
     ) -> Any:
-        # a. 每日额度预检：超限直接拒绝，不发请求
-        self._check_quota(target_id, scene)
-        # b. 单关系间隔控制：不足 3 秒则排队等待
-        await self._wait_interval(target_id)
+        # 信号量在外层（QPS 并发上限），单关系锁在内层（间隔/配额串行化）
         async with sem:
-            # 并发场景下拿到信号量后重新校准间隔（等待期间可能已有发送）
-            await self._wait_interval(target_id)
-            result = await self._send_with_retry(scene, target_id, content, msg_type)
-            self._last_sent[target_id] = time.monotonic()
-            self._increment(target_id, scene)
-            return result
+            lock = self._relation_lock(target_id)
+            async with lock:
+                # a. 每日额度预检：锁内执行，并发下不会同时穿透
+                self._check_quota(target_id, scene)
+                # b. 单关系间隔控制：读间隔-等待-发送-写间隔在同一锁内
+                await self._wait_interval(target_id)
+                result = await self._send_with_retry(scene, target_id, content, msg_type)
+                self._last_sent[target_id] = time.monotonic()
+                self._increment(target_id, scene)
+                return result
+
+    def _relation_lock(self, target_id: str) -> asyncio.Lock:
+        """取 target 级互斥锁（同一 target 的间隔与配额串行化）。
+
+        协程持锁/等锁期间持有强引用，锁条目不会被回收；全部用完后弱引用
+        条目自动消失，下一个协程新建锁，不存在双锁并发窗口。
+        """
+        lock = self._relation_locks.get(target_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._relation_locks[target_id] = lock
+        return lock
 
     async def _send_with_retry(
         self, scene: str, target_id: str, content: str, msg_type: int

@@ -104,6 +104,8 @@ class Dispatcher:
             declared_permissions=declared,
         )
         ctx.args = args
+        # 注入插件配置（toml 默认值 + KV 覆盖，由 PluginManager 合并）
+        ctx.config = plugin.config if plugin is not None else {}
 
         # f. 权限检查：不足时回复提示（回复失败静默，避免二次异常）
         if not permission.check(event.user_openid, cmd.permission, self.settings):
