@@ -6,14 +6,15 @@
   onefile 下 kill 父进程会遗留持有 QQ 网关连接的 Python 子进程（僵尸双进程根因）。
 - console=True：保留 stdout，Electron 主进程需读取第一行握手 JSON。
 - hiddenimports 显式列出动态加载的模块，缺失会在运行时 ImportError。
-- datas 打入 config 默认模板（不含密钥；真实 config.toml 由引导页在用户目录生成）。
+- 不打入 config 模板：运行时代码只读用户目录的 config/config.toml，
+  config/config.default.toml 仅供手动复制参考，不进包。
 """
 
 a = Analysis(
     ["src/qqbot/__main__.py"],
     pathex=["src"],
     binaries=[],
-    datas=[("config/config.default.toml", "config")],
+    datas=[],
     hiddenimports=[
         # uvicorn 按字符串动态导入的子模块
         "uvicorn.logging",

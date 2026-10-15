@@ -29,10 +29,6 @@
         "to": "qqbot-core"
       },
       {
-        "from": "resources/tray.png",
-        "to": "tray.png"
-      },
-      {
         "from": "resources/tray-ok.png",
         "to": "tray-ok.png"
       },
@@ -50,25 +46,27 @@
       }
     ],
     "files": [
-      "renderer/dist/**",
       "main.js",
       "preload.js",
-      "resources/**",
+      "renderer/dist/**",
+      "resources/tray-ok.png",
+      "resources/tray-warn.png",
+      "resources/tray-error.png",
+      "resources/icon.ico",
       "!resources/qqbot-core/**"
     ]
   },
-  "dependencies": {
-    "axios": "^1.7.0",
-    "naive-ui": "^2.40.0",
-    "pinia": "^2.2.0",
-    "vue": "^3.5.0"
-  },
+  "dependencies": {},
   "devDependencies": {
     "@vitejs/plugin-vue": "^5.1.0",
+    "axios": "^1.7.0",
     "concurrently": "^9.0.0",
     "electron": "^30.0.0",
     "electron-builder": "^24.13.3",
+    "naive-ui": "^2.40.0",
+    "pinia": "^2.2.0",
     "vite": "^5.4.0",
+    "vue": "^3.5.0",
     "wait-on": "^8.0.0"
   }
 }
