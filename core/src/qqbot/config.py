@@ -95,8 +95,19 @@ class Settings(BaseSettings):
     # 插件热重载监听（生产默认关闭，修改后需重启核心生效）
     watch_plugins: bool = False
 
-    # config.toml 解析失败时由 load_settings 置为 True（不来自外部源，仅供 /api/status 暴露）
+    # config.toml 解析失败时由 _degraded_settings 置为 True（仅供 /api/status 暴露）。
+    # 下面的 validator 会丢弃一切外部输入，保证它只能由代码在构造后显式赋值。
     config_load_failed: bool = False
+
+    @field_validator("config_load_failed", mode="before")
+    @classmethod
+    def _reject_external_load_failed(cls, _value: Any) -> bool:
+        """忽略 env / .env / config.toml 里的同名键，只允许构造后由代码赋值。
+
+        pydantic-settings 会合并所有配置源，因此 config_load_failed=true 这类键
+        一旦写进环境或配置文件，就会污染成「永久假警告」且用户无法自行修复。
+        """
+        return False
 
     @classmethod
     def settings_customise_sources(

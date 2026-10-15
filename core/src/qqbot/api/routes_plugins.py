@@ -99,12 +99,6 @@ async def get_plugin_config(name: str, request: Request) -> dict:
     return kv.get("config", default=plugin.config or {})
 
 
-class PluginConfigBody(BaseModel):
-    """插件配置写入体：完整替换。"""
-
-    model_config = {"extra": "allow"}
-
-
 @router.put("/api/plugins/{name}/config")
 async def put_plugin_config(name: str, body: dict[str, Any], request: Request) -> dict:
     pm = _plugin_manager(request)
@@ -198,5 +192,9 @@ async def simulate_command(body: CommandBody, request: Request) -> dict:
         message_scene="group" if is_group else "c2c",
     )
     result = await dp.dispatch(event)
-    # sent=False 时仍返回 200，但 ok=false：前端据此显示"发送失败"而非"成功"
-    return {"ok": result.sent, "matched": result.matched, "error": result.error}
+    # 三种情况分开表达，避免 "ok=false + error=null" 这种无法区分"没命中"和"执行失败"的第三态：
+    #   not_matched —— 不是命令（没命中任何命令）
+    #   ok          —— 命中且 handler 未抛异常
+    #   failed      —— 命中但失败（permission / disabled / exception），error 有值
+    status = "not_matched" if result.matched is None else ("ok" if result.sent else "failed")
+    return {"status": status, "matched": result.matched, "error": result.error}

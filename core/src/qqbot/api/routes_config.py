@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import BaseModel, ConfigDict, SecretStr, ValidationError, field_validator
 
 from qqbot.api import auth
-from qqbot.config import CONFIG_PATH, NoPrefixConfig, to_superuser_list
+from qqbot.config import CONFIG_PATH, NoPrefixConfig, _CONFIG_ERRORS, to_superuser_list
 from qqbot.logging import get_logger
 
 router = APIRouter(dependencies=[Depends(auth.verify_token)])
@@ -96,10 +96,6 @@ def _dump_toml(data: dict[str, Any]) -> str:
 def _has_credential(data: dict[str, Any]) -> bool:
     """判断配置中是否已填写非空 appid 和 secret。"""
     return bool(data.get("appid")) and bool(data.get("secret"))
-
-
-# 解析现有 config.toml 视为"文件损坏"的异常集合
-_CONFIG_ERRORS = (tomllib.TOMLDecodeError, UnicodeDecodeError, OSError)
 
 
 def _backup_broken_config() -> str | None:

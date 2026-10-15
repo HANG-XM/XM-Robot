@@ -1,6 +1,6 @@
 <script setup>
 import { h, onMounted, ref } from "vue";
-import { NButton, NDataTable, NModal, NInput, NSpace, NTag, useMessage } from "naive-ui";
+import { NAlert, NButton, NDataTable, NModal, NInput, NSpace, NTag, useMessage } from "naive-ui";
 import { usePluginsStore } from "../stores/plugins";
 
 const store = usePluginsStore();
@@ -118,6 +118,10 @@ onMounted(() => store.fetchAll());
     <n-data-table :columns="columns" :data="store.list" :loading="store.loading" size="small" />
 
     <n-modal v-model:show="showConfig" preset="card" :title="`插件配置：${configTarget}`" style="width: 560px">
+      <n-alert type="info" :bordered="false" style="margin-bottom: 12px">
+        这里编辑的是插件通过 <b>ctx.config</b> / <b>self.config</b> 读到的配置（命名空间 <code>plugin_config:{{ configTarget }}</code>）。
+        插件自己用 <b>ctx.kv</b> 存的数据在另一个命名空间 <code>plugin:{{ configTarget }}</code>，不在这里显示，也不会被这里覆盖。
+      </n-alert>
       <n-input v-model:value="configText" type="textarea" :rows="12" placeholder="{}" />
       <template #footer>
         <n-space justify="end">

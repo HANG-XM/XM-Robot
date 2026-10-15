@@ -20,8 +20,10 @@ class DispatchResult:
     """一次分发的结果。
 
     matched：执行的命令名（未命中命令为 None）
-    sent：命令处理器是否执行成功（False 表示执行失败或未执行）
-    error：失败原因（权限不足 / 插件异常等），成功或未命中时为 None
+    sent：**命令处理器是否执行成功**（= handler 未抛异常）。注意它**不代表「消息已送达 QQ」**：
+          插件 handler 内部是否真的发出去了、发了几条，这里看不到；
+          「发送失败」在 handler 里被 try/except 吃掉后，这里仍会是 True。
+    error：失败原因（权限不足 / 插件已禁用 / 插件异常等），成功或未命中时为 None
     """
 
     matched: str | None = None

@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { darkTheme, NAlert, NButton, NConfigProvider, NDialogProvider, NLayout, NLayoutSider, NLayoutContent, NMessageProvider } from "naive-ui";
 import NotifyBridge from "./components/NotifyBridge.vue";
 import SideBar from "./components/SideBar.vue";
@@ -89,11 +89,6 @@ async function boot() {
 }
 
 onMounted(boot);
-
-onUnmounted(() => {
-  eventsConn?.close();
-  logsConn?.close();
-});
 </script>
 
 <template>
