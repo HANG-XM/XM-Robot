@@ -7,6 +7,7 @@ PUT 保存后需重启核心生效（前端负责提示）。
 from datetime import datetime
 from typing import Any
 
+import json
 import tomllib
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse, PlainTextResponse
@@ -48,6 +49,19 @@ class ConfigBody(BaseModel):
     no_prefix: NoPrefixBody | None = None
 
 
+def _str_literal(value: Any) -> str:
+    """生成 TOML 基本字符串字面量。
+
+    TOML 基本字符串支持的转义（\\b \\t \\n \\f \\r \\" \\\\ \\uXXXX \\UXXXXXXXX）是
+    JSON 字符串转义规则的**子集**，所以直接用 json.dumps 生成是安全的。
+    手写 replace 只覆盖了 `\\` 和 `"`，漏掉换行会让整份配置文件变成非法 TOML ——
+    而写入方不会报错、下次启动才降级（B11）。
+
+    ensure_ascii=False：保留中文可读性（TOML 与 JSON 都接受裸 UTF-8）。
+    """
+    return json.dumps(str(value), ensure_ascii=False)
+
+
 def _dump_toml(data: dict[str, Any]) -> str:
     """最小 TOML 序列化：支持 str/bool/int/list[str] 与一层嵌套表（如 [no_prefix]）。"""
 
@@ -57,10 +71,9 @@ def _dump_toml(data: dict[str, Any]) -> str:
         if isinstance(value, (int, float)):
             return f"{key} = {value}"
         if isinstance(value, list):
-            items = ", ".join('"' + str(v).replace("\\", "\\\\").replace('"', '\\"') + '"' for v in value)
+            items = ", ".join(_str_literal(v) for v in value)
             return f"{key} = [{items}]"
-        text = str(value).replace("\\", "\\\\").replace('"', '\\"')
-        return f'{key} = "{text}"'
+        return f"{key} = {_str_literal(value)}"
 
     lines: list[str] = []
     tables: list[tuple[str, dict]] = []
@@ -145,7 +158,7 @@ async def get_config() -> dict:
         "group_all": False,
         **(data.get("no_prefix") or {}),
     }
-    result["superusers"] = [str(s) for s in (data.get("superusers") or [])]
+    result["superusers"] = to_superuser_list(data.get("superusers"))
     result["config_exists"] = CONFIG_PATH.exists() and _has_credential(data)
     return result
 
@@ -162,7 +175,7 @@ async def put_config(body: ConfigBody) -> dict:
 
     old_has_credential = _has_credential(data)
     old_watch_plugins = bool(data.get("watch_plugins", False))
-    old_superusers = [str(s) for s in (data.get("superusers") or [])]
+    old_superusers = to_superuser_list(data.get("superusers"))
 
     updates = body.model_dump(exclude_none=True)
     if not updates.get("secret"):
@@ -178,11 +191,23 @@ async def put_config(body: ConfigBody) -> dict:
             raise HTTPException(status_code=400, detail=f"不支持的配置项：{key}")
     data.update(updates)
 
+    raw = _dump_toml(data)
+    try:
+        tomllib.loads(raw)
+    except tomllib.TOMLDecodeError as e:
+        # 宁可拒绝保存，也不能把坏文件落盘：落盘后下一次启动就是整份降级、机器人掉线，
+        # 而用户完全不知道是哪一步写坏的（B11）。
+        log.error("序列化后的配置不是合法 TOML，已取消保存：{}", e)
+        raise HTTPException(
+            status_code=500,
+            detail="配置序列化失败，本次改动未写入（请把该字段的值反馈给开发者）",
+        )
+
     CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
-    CONFIG_PATH.write_text(_dump_toml(data), encoding="utf-8")
+    CONFIG_PATH.write_text(raw, encoding="utf-8")
 
     new_has_credential = _has_credential(data)
-    new_superusers = [str(s) for s in (data.get("superusers") or [])]
+    new_superusers = to_superuser_list(data.get("superusers"))
     # 需重启：凭据从空变为非空，或 watch_plugins 开关发生变化，或 superusers 名单变化
     need_restart = (new_has_credential and not old_has_credential) or (
         bool(data.get("watch_plugins", False)) != old_watch_plugins

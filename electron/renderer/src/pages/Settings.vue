@@ -21,6 +21,8 @@ const saving = ref(false);
 const restarting = ref(false);
 const needRestart = ref(false);
 const configLoadFailed = ref(false);
+// 读取配置失败时禁止保存 —— 否则渲染层会拿一份空表单覆盖掉真实配置
+const loadFailed = ref(false);
 
 const form = ref({
   appid: "",
@@ -68,14 +70,19 @@ const themeOptions = [
 ];
 
 onMounted(async () => {
-  const cfg = await get("/api/config");
-  form.value.appid = cfg.appid || "";
-  form.value.intents = cfg.intents ?? true;
-  form.value.command_prefix = cfg.command_prefix ?? "/";
-  form.value.no_prefix = { private: true, group_at: true, group_all: false, ...(cfg.no_prefix || {}) };
-  form.value.db_path = cfg.db_path || "data/bot.db";
-  form.value.watch_plugins = cfg.watch_plugins ?? false;
-  form.value.superusers = Array.isArray(cfg.superusers) ? cfg.superusers : [];
+  try {
+    const cfg = await get("/api/config");
+    form.value.appid = cfg.appid || "";
+    form.value.intents = cfg.intents ?? true;
+    form.value.command_prefix = cfg.command_prefix ?? "/";
+    form.value.no_prefix = { private: true, group_at: true, group_all: false, ...(cfg.no_prefix || {}) };
+    form.value.db_path = cfg.db_path || "data/bot.db";
+    form.value.watch_plugins = cfg.watch_plugins ?? false;
+    form.value.superusers = Array.isArray(cfg.superusers) ? cfg.superusers : [];
+  } catch (e) {
+    loadFailed.value = true;
+    message.error(`读取配置失败：${e.response?.data?.detail || e.message}`);
+  }
   await loadCandidateOpenids();
   closeAction.value = await window.qqbot.getCloseAction();
   // 配置文件损坏时高亮导入配置按钮，引导用户修复
@@ -401,7 +408,9 @@ async function importConfig() {
 
     <n-card title="操作" size="small">
       <n-space>
-        <n-button type="primary" :loading="saving" @click="save">保存配置</n-button>
+        <n-button type="primary" :loading="saving" :disabled="loadFailed" @click="save">
+          {{ loadFailed ? "读取失败，已禁用保存" : "保存配置" }}
+        </n-button>
         <n-button v-if="needRestart" type="warning" :loading="restarting" :disabled="restarting" @click="restart">
           重启核心
         </n-button>
