@@ -35,6 +35,14 @@ const TRAY_ICONS = {
   error: path.join(RES_DIR, "tray-error.png"), // 红：崩溃/未启动
 };
 
+const BOT_STATUS_TEXT = {
+  connected: "已连接",
+  connecting: "连接中",
+  disconnected: "已断开",
+  not_configured: "未配置",
+};
+const BOT_STATUS_INTERVAL_MS = 10_000;
+
 const SETTINGS_PATH = path.join(app.getPath("userData"), "settings.json");
 
 // ---------- 运行状态 ----------
@@ -251,26 +259,21 @@ function handleCrash(code) {
   }
 }
 
-/** core-ready 后 3 秒内轮询 /api/status：connected 置绿，否则保持黄。 */
+/** 常驻状态轮询：托盘颜色与提示跟随 /api/status 的真实 bot 状态，直到核心停止/重启。 */
 async function pollBotStatus(info) {
-  const deadline = Date.now() + 3000;
-  while (Date.now() < deadline) {
-    if (coreInfo !== info) return; // 已重启/停止，放弃旧轮询
+  while (coreInfo === info) {
     try {
       const res = await fetch(`http://127.0.0.1:${info.port}/api/status`, {
         headers: { Authorization: `Bearer ${info.token}` },
       });
       const data = await res.json();
-      if (data.bot === "connected") {
-        setTrayState("ok");
-        return;
-      }
+      const text = BOT_STATUS_TEXT[data.bot] || data.bot || "未知";
+      setTrayState(data.bot === "connected" ? "ok" : "warn", text);
     } catch {
-      // 核心尚未就绪，继续等
+      // 核心不可达：保持当前状态，下一轮再试
     }
-    await new Promise((r) => setTimeout(r, 1000));
+    await new Promise((r) => setTimeout(r, BOT_STATUS_INTERVAL_MS));
   }
-  // 3 秒内未 connected：保持黄（未配置/连接中）
 }
 
 // ---------- 窗口 ----------
@@ -359,9 +362,12 @@ function createTray() {
   updateTrayMenu();
 }
 
-function setTrayState(state) {
+function setTrayState(state, label) {
   trayState = state;
-  if (tray) tray.setImage(nativeImage.createFromPath(TRAY_ICONS[state]));
+  if (tray) {
+    tray.setImage(nativeImage.createFromPath(TRAY_ICONS[state]));
+    tray.setToolTip(label ? `${APP_NAME} · ${label}` : APP_NAME);
+  }
 }
 
 function updateTrayMenu() {

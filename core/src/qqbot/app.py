@@ -23,6 +23,10 @@ from qqbot.storage.db import init_db
 
 log = get_logger("app")
 
+# Bot 保活探测间隔（秒）。botpy 断连后只在内部重连、不结束 client.start() 任务，
+# 所以「任务还活着」不能当「在线」—— 必须主动探测平台可达性。
+_BOT_KEEPALIVE_INTERVAL = 30
+
 
 class QQBotApp:
     """QQBot 核心应用：Web 服务与 QQ 客户端并行运行。"""
@@ -52,6 +56,7 @@ class QQBotApp:
             self.plugin_manager.framework = self
         self.client: QQBotClient | None = None
         self._client_task: asyncio.Task | None = None
+        self._keepalive_task: asyncio.Task | None = None
         self.token: str = ""
         self._server: uvicorn.Server | None = None
         # Bot 连接状态：not_configured / connecting / connected / disconnected
@@ -149,13 +154,51 @@ class QQBotApp:
             self.client.start(appid, secret), name="qq-client"
         )
         self._client_task.add_done_callback(self._on_client_done)
+        self._keepalive_task = asyncio.create_task(self._bot_keepalive(), name="bot-keepalive")
         log.info("QQ 客户端启动中（appid={}）", appid)
 
     def _bot_online(self) -> bool:
-        """Bot 在线状态（供 /api/stats）。"""
-        if self.client is None or self._client_task is None:
-            return False
-        return not self._client_task.done()
+        """Bot 在线状态（供 /api/stats）。
+
+        唯一判据是 `_bot_status`：`not self._client_task.done()` 曾经被用在这里，但
+        botpy 断连时只把会话放回重连队列、不结束任务，那个表达式恒为 False，
+        于是「连接中」「已掉线」都会被报成在线。
+        """
+        return self._bot_status == "connected"
+
+    async def _probe_bot_alive(self) -> None:
+        """单次保活探测：只改 `_bot_status`，不发事件。
+
+        探测用 `GET /gateway`（轻量、不占用 session_start_limit）。方向是刻意单向的：
+        - 只在 `connected` 时降级 —— 探测失败代表平台不可达，确实已断线；
+        - 只在 `disconnected` 时升级 —— `connecting` 期间平台可达不等于 WS 已 ready。
+
+        WS 秒级重连不会改变状态（避免界面抖动）；长时间断网、凭据失效才会被捕获。
+        """
+        if self.client is None:
+            return
+        try:
+            await self.client.api.get_gateway()
+        except Exception as e:
+            if self._bot_status == "connected":
+                log.warning("保活探测失败，Bot 判定为断线：{!r}", e)
+                self._bot_status = "disconnected"
+        else:
+            if self._bot_status == "disconnected":
+                log.info("保活探测成功，Bot 恢复在线")
+                self._bot_status = "connected"
+
+    async def _bot_keepalive(self) -> None:
+        """保活循环：随 QQ 客户端任务结束而退出（任务结束时无需外部取消）。"""
+        while self._client_task is not None and not self._client_task.done():
+            await asyncio.sleep(_BOT_KEEPALIVE_INTERVAL)
+            try:
+                await self._probe_bot_alive()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                # 探测自身异常绝不能拖垮这个任务
+                log.exception("保活探测异常")
 
     def _get_bot_status(self) -> dict:
         """返回 Bot 连接状态与名称（供 /api/status）。"""
@@ -177,6 +220,10 @@ class QQBotApp:
 
     async def _shutdown(self) -> None:
         """优雅关闭：QQ 客户端 → 插件系统 → 回复清理任务。"""
+        if self._keepalive_task is not None:
+            self._keepalive_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await self._keepalive_task
         if self._client_task is not None:
             self._client_task.cancel()
             with suppress(asyncio.CancelledError):
