@@ -30,6 +30,15 @@ class GroupAdminError(QQBotFrameworkError):
     """群管理操作失败（入群审批 / 禁言），携带平台错误码的场景。"""
 
 
+class InteractionError(QQBotFrameworkError):
+    """互动事件（消息按钮点击 / 快捷菜单）回应失败。
+
+    平台侧约束（来源：官方「互动事件」文档）：
+    - type=11（消息按钮）/ 12（快捷菜单）必须 3 秒内回应，否则用户端一直 loading；
+    - 同一 interaction_id 只能回应一次，超时后失效。
+    """
+
+
 class RecallError(QQBotFrameworkError):
     """撤回消息失败（超时限 / 无权限 / 参数无效等平台拒绝）。
 

@@ -27,14 +27,17 @@ from qqbot.framework.events import (
     EVENT_GROUP_MEMBER_QUIT,
     EVENT_GROUP_MSG_RECEIVE,
     EVENT_GROUP_MSG_REJECT,
+    EVENT_INTERACTION_CREATE,
     EVENT_LABELS,
     BotEvent,
 )
+from qqbot.framework.keyboard import build_keyboard
 from qqbot.plugin.decorators import on_command, on_event
 from qqbot.framework.errors import (
     ActivePermissionError,
     ActiveQuotaExceededError,
     GroupAdminError,
+    InteractionError,
     QQBotFrameworkError,
     RecallError,
     ReplyExhaustedError,
@@ -73,12 +76,14 @@ __all__ = [
     "on_command",
     "on_event",
     "BotEvent",
+    "build_keyboard",
     "QQBotFrameworkError",
     "ReplyExhaustedError",
     "ActivePermissionError",
     "ActiveQuotaExceededError",
     "WakeupIntervalError",
     "GroupAdminError",
+    "InteractionError",
     "RecallError",
     "ALL_EVENTS",
     "EVENT_LABELS",
@@ -93,4 +98,5 @@ __all__ = [
     "EVENT_C2C_MSG_REJECT",
     "EVENT_GROUP_MEMBER_ADD",
     "EVENT_GROUP_MEMBER_QUIT",
+    "EVENT_INTERACTION_CREATE",
 ]

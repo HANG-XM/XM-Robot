@@ -15,6 +15,7 @@ from qqbot.framework.bus import EventBus
 from qqbot.framework.client import QQBotClient
 from qqbot.framework.dispatcher import Dispatcher
 from qqbot.framework.group_admin import GroupAdminService
+from qqbot.framework.interaction import InteractionService
 from qqbot.framework.recall import MessageRecallService
 from qqbot.framework.reply_manager import ReplyManager
 from qqbot.framework.rich_media import RichMediaService
@@ -28,6 +29,24 @@ log = get_logger("app")
 # Bot 保活探测间隔（秒）。botpy 断连后只在内部重连、不结束 client.start() 任务，
 # 所以「任务还活着」不能当「在线」—— 必须主动探测平台可达性。
 _BOT_KEEPALIVE_INTERVAL = 30
+
+
+def build_intents(enabled: bool) -> Intents:
+    """构造 botpy 事件订阅位（抽成函数是为了可被测试直接验证）。
+
+    三个订阅位都是公域群场景可用的：
+    - `public_messages`（1<<25）：群聊 / C2C 消息 + 群与好友管理事件
+    - `group_member_event`（1<<24）：群成员进出
+    - `interaction`（1<<26）：按钮互动 —— 官方 FAQ 明确「消息按钮已开放到所有机器人
+      均可使用，无需单独申请」。
+
+    enabled=False 时不订阅任何事件（用户在设置里关掉）。
+    **注意**：订阅 `interaction` 会收到 type 11~20 的全谱，框架全部透传给插件，
+    由插件按 `ctx.event.interaction_type` 过滤。
+    """
+    if not enabled:
+        return Intents.none()
+    return Intents(public_messages=True, group_member_event=True, interaction=True)
 
 
 class QQBotApp:
@@ -45,6 +64,7 @@ class QQBotApp:
         rich_media: RichMediaService | None = None,
         group_admin: GroupAdminService | None = None,
         recall: MessageRecallService | None = None,
+        interaction: InteractionService | None = None,
     ) -> None:
         self.settings = settings
         self.bus = bus
@@ -56,6 +76,7 @@ class QQBotApp:
         self.rich_media = rich_media
         self.group_admin = group_admin
         self.recall = recall
+        self.interaction = interaction
         # 反注框架门面：dispatcher 构造 PluginContext 时使用，插件经 ctx.framework 触达能力
         self.dispatcher.framework = self
         if self.plugin_manager is not None:
@@ -138,13 +159,7 @@ class QQBotApp:
         appid = self.settings.appid
         secret = self.settings.secret.get_secret_value()
 
-        # intents=true：订阅群聊/C2C 事件（GROUP_AND_C2C_EVENT）与群成员进出事件
-        # （GROUP_MEMBER_EVENT）。两者都是公域群场景可用的订阅位。
-        intents = (
-            Intents(public_messages=True, group_member_event=True)
-            if self.settings.intents
-            else Intents.none()
-        )
+        intents = build_intents(self.settings.intents)
 
         # 必须在事件循环内构造：botpy 会绑定当前运行中的事件循环
         self.client = QQBotClient(
@@ -163,6 +178,8 @@ class QQBotApp:
             self.group_admin.set_api(self.client.api)
         if self.recall is not None:
             self.recall.set_api(self.client.api)
+        if self.interaction is not None:
+            self.interaction.set_api(self.client.api)
 
         self._bot_status = "connecting"
         self._client_task = asyncio.create_task(

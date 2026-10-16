@@ -158,7 +158,12 @@ def test_handler_exception_does_not_block_others(env):
 
 
 def test_reply_on_event_fails_with_actionable_message(env):
-    """事件没有 msg_id：ctx.reply 必须给出可执行的错误提示，而不是抛底层异常。"""
+    """事件既没有 msg_id 也没有 event_id 时：ctx.reply 必须给出可执行的错误提示。
+
+    注意这里用的是 `group_member_add` —— 它**不在**官方 event_id 支持列表里
+    （只支持 INTERACTION_CREATE / GROUP_ADD_ROBOT / GROUP_MSG_RECEIVE /
+    C2C_MSG_RECEIVE / FRIEND_ADD），所以它仍然回不了。
+    """
     make_event_plugin(env.root, "welcomer", [EVENT_GROUP_MEMBER_ADD], 'await ctx.reply("hi")')
     asyncio.run(env.manager.load_all())
     notes = []
@@ -169,7 +174,7 @@ def test_reply_on_event_fails_with_actionable_message(env):
     env.bus.subscribe("notify", collect)
     asyncio.run(env.dispatcher.dispatch_event(_member_event()))
 
-    assert notes and "没有 msg_id" in notes[0]["detail"]
+    assert notes and "msg_id" in notes[0]["detail"] and "event_id" in notes[0]["detail"]
     assert "send_group" in notes[0]["detail"]
     asyncio.run(env.manager.unload_all())
 
@@ -300,6 +305,8 @@ CLIENT_HANDLERS: dict[str, str] = {
     # 群成员进出
     "group_member_add": "group_member_add",
     "group_member_quit": "group_member_quit",
+    # 互动事件（按钮点击）
+    "interaction_create": "interaction_create",
 }
 
 
@@ -357,13 +364,24 @@ def test_client_group_manage_handler_normalizes_op_member():
     assert (seen[0].group_openid, seen[0].op_member_openid) == ("g2", "op1")
 
 
-def test_intents_include_group_member_event():
-    """intents=true 必须同时打开 public_messages 与 group_member_event（否则群成员事件收不到）。"""
-    from botpy.flags import Intents
+def test_build_intents_includes_all_subscription_bits():
+    """intents=true 必须同时打开三个订阅位 —— **直接验 app 的构造，而不是验 botpy 类**。
 
-    intents = Intents(public_messages=True, group_member_event=True)
+    这条测试曾经是「自证的」：它自己 `Intents(public_messages=True,
+    group_member_event=True)` 然后断言两个属性为 True —— 无论 `app.py` 怎么写都会绿，
+    于是 `app.py` 漏订阅也发现不了。现在改成调 `app.build_intents`，
+    改 `app.py` 会真的让这条测试变红。
+    """
+    from qqbot.app import build_intents
+
+    intents = build_intents(True)
     assert intents.public_messages is True
     assert intents.group_member_event is True
+    assert intents.interaction is True, "漏订阅 interaction → 按钮点击事件收不到"
+
+    # 关掉时一个都不订阅（用户在设置里关闭事件能力）
+    off = build_intents(False)
+    assert not off.public_messages and not off.group_member_event and not off.interaction
 
 
 def test_on_load_sees_kv_merged_config(env):

@@ -5,14 +5,21 @@ from typing import Any
 
 from qqbot.command.parser import parse
 from qqbot.framework.bus import EventBus
+from qqbot.framework.events import EVENT_INTERACTION_CREATE
 from qqbot.framework.normalizer import MessageEvent
 from qqbot.framework.notify import publish_notify
 from qqbot.framework.reply_manager import ReplyManager
+from qqbot.framework.sender import event_scene, reply_credential
 from qqbot.logging import get_logger
 from qqbot.plugin import permission
 from qqbot.plugin.context import PluginContext
 
 log = get_logger("dispatcher")
+
+# 需要回应的互动类型：官方「仅 type=11（消息按钮）和 type=12（快捷菜单）需要调用
+# PUT /interactions/{interaction_id} 回应；其他类型（消息反馈 / 清空会话 / 进出故事集 /
+# 切换模型 / 授权等）无需回应」。
+_INTERACTION_ACK_TYPES = (11, 12)
 
 
 @dataclass
@@ -133,13 +140,22 @@ class Dispatcher:
 
     async def dispatch_event(self, event: Any) -> None:
         """分发**非消息事件**（群成员进出 / 机器人入退群 / 申请加群 / 好友变化 /
-        主动消息送达状态）到插件事件钩子。
+        主动消息送达状态 / 按钮互动）到插件事件钩子。
 
-        与 `dispatch` 的区别：这类事件没有 msg_id → 插件不能被动回复，
-        只能用 `ctx.send_group()` / `ctx.send_user()`（需声明 active_message）。
+        与 `dispatch` 的区别：这类事件没有 msg_id，默认不能用 `ctx.reply()`。
+        但**带 `event_id` 的事件可以**（官方「msg_id 与 event_id 二选一」）——
+        所以这里也会为它们建立被动回复上下文（见下方 a2）。
         """
         # a. 发布到总线（与 message.received 同构，供后续推送/观察）
         await self.bus.publish("event.received", event)
+
+        # a2. 事件型被动回复凭据：官方支持 INTERACTION_CREATE / GROUP_ADD_ROBOT /
+        #     GROUP_MSG_RECEIVE（群）、INTERACTION_CREATE / C2C_MSG_RECEIVE /
+        #     FRIEND_ADD（单聊）用 event_id 替代 msg_id 做被动回复 ——
+        #     这条通道不吃主动消息频控，也不需要 active_message 权限。
+        credential = reply_credential(event)
+        if credential:
+            self.reply_manager.create_context(credential, event.event_type, event_scene(event))
 
         # b. 分发给订阅了该事件的插件
         if self.plugin_manager is None:
@@ -159,9 +175,11 @@ class Dispatcher:
                 declared_permissions=getattr(plugin, "permissions", []) if plugin else [],
             )
             ctx.config = plugin.config if plugin is not None else {}
+            failed = False
             try:
                 await hook.handler(ctx)
             except Exception as e:
+                failed = True
                 # 与命令一致：插件异常只记录 + 发通知，不影响其他订阅者
                 log.exception(
                     "插件事件处理异常：plugin={} event={}", hook.plugin_name, event.event_type
@@ -170,6 +188,37 @@ class Dispatcher:
                     self.bus, "plugin_error", "插件执行异常",
                     f"{hook.plugin_name}@{event.event_type}: {e!r}",
                 )
+            finally:
+                await self._ensure_interaction_acked(ctx, event, failed=failed)
+
+    async def _ensure_interaction_acked(self, ctx: PluginContext, event: Any, *, failed: bool) -> None:
+        """按钮互动的**兜底回应**。
+
+        官方原文：「收到事件后需调用 PUT /interactions/{interaction_id} 接口回应，
+        **否则客户端会一直 loading 直到超时**」。插件忘了回应，用户看到的就是一个
+        永远转圈的按钮 —— 这是「静默失败」的界面版。所以框架在 handler 返回后补一次，
+        并记 warning 让插件作者能发现。
+
+        兜底**不走权限门**（这是框架行为，不是插件的显式动作），无权限门实现见
+        `PluginContext._respond_interaction`。
+        """
+        if getattr(event, "event_type", None) != EVENT_INTERACTION_CREATE:
+            return
+        if getattr(event, "interaction_type", None) not in _INTERACTION_ACK_TYPES:
+            return
+        if ctx.interaction_responded:
+            return
+        if not getattr(event, "event_id", None):
+            return
+        log.warning(
+            "插件未回应互动事件，框架兜底回应：plugin={} type={} event_id={}",
+            ctx.plugin_name, event.interaction_type, event.event_id,
+        )
+        try:
+            await ctx._respond_interaction(1 if failed else 0)
+        except Exception:
+            # 兜底失败不能再抛：它已经在 plugin 异常处理的 finally 里
+            log.exception("兜底回应互动事件失败：event_id={}", event.event_id)
 
     def _should_match_command(self, event: MessageEvent) -> bool:
         """根据 command_prefix 与 no_prefix 配置判断是否尝试匹配命令。"""

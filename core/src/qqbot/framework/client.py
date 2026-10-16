@@ -15,6 +15,7 @@ from qqbot.framework.events import (
     EVENT_GROUP_MEMBER_QUIT,
     EVENT_GROUP_MSG_RECEIVE,
     EVENT_GROUP_MSG_REJECT,
+    EVENT_INTERACTION_CREATE,
     BotEventNormalizer,
 )
 from qqbot.framework.normalizer import EventNormalizer
@@ -132,6 +133,23 @@ class QQBotClient(botpy.Client):
         await self._dispatch_bot_event(
             EVENT_GROUP_MEMBER_QUIT,
             BotEventNormalizer.from_group_member(event, EVENT_GROUP_MEMBER_QUIT),
+        )
+
+    # ---------- 互动事件（Intents.interaction） ----------
+
+    async def on_interaction_create(self, interaction):
+        """消息按钮点击 / 快捷菜单 / 消息反馈 / 授权（type 11~20 全谱）。
+
+        botpy 的 `Connection.parse_interaction_create` 会在收到
+        `INTERACTION_CREATE` 时调用本方法（方法名由 `ws_dispatch` 按
+        `"on_" + event` 查找，**写错就是静默丢失**）。
+
+        官方：type=11（消息按钮）/ 12（快捷菜单）必须 3 秒内回应，
+        否则用户端一直 loading；其他类型无需回应。**兜底回应在
+        `Dispatcher.dispatch_event`**（插件忘了回应时补一次）。
+        """
+        await self._dispatch_bot_event(
+            EVENT_INTERACTION_CREATE, BotEventNormalizer.from_interaction(interaction)
         )
 
     async def _dispatch_bot_event(self, event_type: str, bot_event) -> None:

@@ -5,12 +5,18 @@
 
 两种来源：
 - 命令触发（`@on_command`）：event 是 `MessageEvent`，有 msg_id → 可被动回复；
-- 事件触发（`@on_event`）：event 是 `BotEvent`，**没有 msg_id** → 不能被动回复，
+- 事件触发（`@on_event`）：event 是 `BotEvent`，**通常没有 msg_id** → 默认不能被动回复，
   只能用 `send_group()` / `send_user()`（需声明 `active_message` 权限）。
+
+**例外**：带 `event_id` 的事件（官方列出的 `INTERACTION_CREATE` /
+`GROUP_ADD_ROBOT` / `GROUP_MSG_RECEIVE` / `C2C_MSG_RECEIVE` / `FRIEND_ADD`）
+同样可以被动回复 —— `ctx.reply()` 会自动用 `event_id`，**不吃主动消息频控、
+也不需要声明 `active_message`**。
 """
 
 from typing import Any
 
+from qqbot.framework.keyboard import build_keyboard
 from qqbot.logging import get_logger
 from qqbot.storage import db as storage_db
 from qqbot.storage.kv import KVStore
@@ -30,6 +36,9 @@ class PluginContext:
     args: list[str] = []
     raw_content: str = ""
 
+    # 互动事件是否已被回应（框架据此判断要不要兜底回应，见 Dispatcher）
+    interaction_responded: bool = False
+
     def __init__(
         self,
         event: Any,
@@ -44,6 +53,7 @@ class PluginContext:
         self.args = []
         self.raw_content = getattr(event, "content", "") or ""
         self.config = {}
+        self.interaction_responded = False
         self.kv = KVStore(f"plugin:{plugin_name}", storage_db)
         self.logger = get_logger(f"plugin.{plugin_name}")
 
@@ -75,32 +85,65 @@ class PluginContext:
                 f"插件 {self.plugin_name} 未声明 {perm} 权限（请在 plugin.toml 的 require 中声明）"
             )
 
-    # ---------- 被动回复（自动携带 msg_id + msg_seq） ----------
+    # ---------- 被动回复（自动携带被动凭据 + msg_seq） ----------
 
-    def _require_msg_id(self) -> str:
-        """被动回复必须有 msg_id；事件上下文没有 → 直接给出可执行的错误提示。"""
-        msg_id = getattr(self.event, "msg_id", "") or ""
-        if not msg_id:
-            raise RuntimeError(
-                f"事件 {self.event_type} 没有 msg_id，无法被动回复；"
-                "请用 ctx.send_group() / ctx.send_user()（需在 plugin.toml 声明 active_message）"
-            )
-        return msg_id
+    def _require_reply_credential(self) -> str:
+        """被动回复凭据：消息事件用 `msg_id`，事件型用 `event_id`（官方「二选一」）。
+
+        两者都没有时直接给出**可执行的**错误提示，而不是抛一个看不出下一步的异常。
+        """
+        credential = getattr(self.event, "msg_id", "") or ""
+        if credential:
+            return credential
+        credential = getattr(self.event, "event_id", None) or ""
+        if credential:
+            return credential
+        raise RuntimeError(
+            f"事件 {self.event_type} 既没有 msg_id 也没有 event_id，无法被动回复；"
+            "请用 ctx.send_group() / ctx.send_user()（需在 plugin.toml 声明 active_message）"
+        )
 
     async def reply(self, text: str) -> Any:
-        self._require_msg_id()
+        self._require_reply_credential()
         return await self.framework.sender.reply(self.event, text)
 
-    async def reply_markdown(self, md: str) -> Any:
-        self._require_msg_id()
-        return await self.framework.sender.reply_markdown(self.event, md)
+    async def reply_markdown(self, md: str, keyboard: dict | None = None) -> Any:
+        """Markdown 被动回复（msg_type=2）。keyboard 为内嵌键盘载荷，见 `reply_buttons`。"""
+        self._require_reply_credential()
+        return await self.framework.sender.reply_markdown(self.event, md, keyboard=keyboard)
+
+    async def reply_buttons(
+        self,
+        content: str,
+        rows: list[list[dict]],
+        *,
+        use_markdown: bool = True,
+    ) -> Any:
+        """发一条**带按钮**的消息（内嵌键盘）。rows 见 `qqbot.plugin.build_keyboard()`。
+
+        例：
+
+            await ctx.reply_buttons("请选择：", [
+                [{"label": "签到", "data": "/签到"}, {"label": "查询", "data": "/查询"}],
+            ])
+
+        use_markdown=True（默认）时按 Markdown 发送（msg_type=2，官方示例口径）。
+        **待真机确认**：官方群聊文档只在示例里用 markdown + keyboard，字段说明没有
+        写「keyboard 必须配 markdown」；若纯文本 + 按钮在你的机器人上不生效，
+        就把 use_markdown 保持 True。
+        """
+        self._require_reply_credential()
+        keyboard = build_keyboard(rows)
+        if use_markdown:
+            return await self.framework.sender.reply_markdown(self.event, content, keyboard=keyboard)
+        return await self.framework.sender.reply(self.event, content, keyboard=keyboard)
 
     async def reply_media(self, file_path: str, file_type: int = 1) -> Any:
         """富媒体被动回复：先上传拿 file_info，再以 msg_type=7 发送。
 
         file_type: 1 图片 2 视频 3 语音 4 文件。
         """
-        self._require_msg_id()
+        self._require_reply_credential()
         return await self.framework.rich_media.upload_and_send(self, file_path, file_type)
 
     async def typing(self, input_second: int = 10) -> Any:
@@ -260,3 +303,33 @@ class PluginContext:
             await self.framework.recall.recall_c2c(openid, mid)
             return
         raise RuntimeError("事件既不带 group_openid 也不带 user_openid，无法定位撤回目标")
+
+    # ---------- 互动事件回应（需权限声明） ----------
+
+    async def respond_interaction(self, code: int = 0, interaction_id: str | None = None) -> None:
+        """回应一次互动事件（`PUT /interactions/{id}`）。需声明 `interaction` 权限。
+
+        **type=11（消息按钮）/ 12（快捷菜单）必须回应**，官方原文：「否则客户端会
+        一直 loading 直到超时」，且「同一 interaction_id 只能回应一次」。
+
+        ⇒ **先回应，再做其他事**：官方给的窗口是 3 秒，回应之后你才去查数据库、
+          发消息都来得及；反过来先做耗时操作再回应，就可能已经超时。
+
+        code（来源：botpy `on_interaction_result` docstring）：
+        0=成功，1=操作失败，2=操作频繁，3=重复操作，4=没有权限，5=仅管理员操作。
+
+        interaction_id 缺省取当前事件的 `event_id`（即事件的 `id`）。
+        忘了调用的话框架会兜底回应一次（code=0，插件抛异常时为 1）并记 warning。
+        """
+        self._require("interaction")
+        await self._respond_interaction(code, interaction_id)
+
+    async def _respond_interaction(self, code: int, interaction_id: str | None = None) -> None:
+        """无权限门的实现（框架兜底回应也走这里）。"""
+        iid = interaction_id or getattr(self.event, "event_id", None) or ""
+        if not iid:
+            raise RuntimeError(
+                f"事件 {self.event_type} 不带 event_id，无法定位要回应的互动事件"
+            )
+        self.interaction_responded = True
+        await self.framework.interaction.respond(iid, code)

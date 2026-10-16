@@ -1,0 +1,12 @@
+[plugin]
+name = "button_demo"
+version = "0.1.0"
+description = "示例插件：消息按钮（内嵌键盘）的发送与点击处理（0.3.5 验收用）"
+
+[permissions]
+require = ["reply", "interaction"]
+
+[config]
+# 菜单里展示的按钮文字（改这里就能换按钮，不用改代码）
+signin_label = "签到"
+help_label = "帮助"

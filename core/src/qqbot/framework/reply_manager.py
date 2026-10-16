@@ -53,6 +53,16 @@ class ReplyManager:
         """为收到的消息创建被动回复上下文（由 Dispatcher 在分发时调用）。
 
         同一 msg_id 只创建一次：已存在时返回现有上下文，避免重置回复计数。
+
+        **参数 `msg_id` 也接受事件的 `event_id`** —— 官方「msg_id 与 event_id 二选一」，
+        两者都是「一次被动回复的凭据」，在计数与过期语义上没有区别。事件型凭据由
+        `Dispatcher.dispatch_event` 在事件带 `event_id` 时创建（覆盖
+        `INTERACTION_CREATE` / `GROUP_ADD_ROBOT` / `GROUP_MSG_RECEIVE` /
+        `C2C_MSG_RECEIVE` / `FRIEND_ADD`）。
+
+        注意：event_id 的次数与时长上限**官方未写明**，这里沿用该场景 msg_id 的口径
+        （群 5 次 / 300 秒，单聊 4 次 / 3600 秒）—— 本地计数偏保守，宁可早拒绝，
+        不会真的把平台允许的请求挡在本地。
         """
         existing = self._contexts.get(msg_id)
         if existing is not None:
@@ -68,7 +78,10 @@ class ReplyManager:
         return ctx
 
     def get_next_seq(self, msg_id: str) -> int | None:
-        """获取下一个 msg_seq；超限或过期返回 None（调用方应放弃回复）。"""
+        """获取下一个 msg_seq；超限或过期返回 None（调用方应放弃回复）。
+
+        参数同上：`msg_id` 也可能是事件的 `event_id`。
+        """
         ctx = self._contexts.get(msg_id)
         if ctx is None:
             log.warning("被动回复缺少上下文：msg_id={}", msg_id)
