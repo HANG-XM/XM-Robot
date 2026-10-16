@@ -24,3 +24,7 @@ class ActiveQuotaExceededError(QQBotFrameworkError):
 
 class WakeupIntervalError(QQBotFrameworkError):
     """主动消息单关系维度间隔不足。"""
+
+
+class GroupAdminError(QQBotFrameworkError):
+    """群管理操作失败（入群审批 / 禁言），携带平台错误码的场景。"""

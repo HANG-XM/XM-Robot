@@ -147,3 +147,82 @@ class PluginContext:
         """互动召回消息。需声明 wakeup 权限。"""
         self._require("wakeup")
         return await self.framework.active_service.wakeup(user_openid, text)
+
+    # ---------- 群管理（需权限声明） ----------
+
+    def _join_fields(self) -> tuple[str, str]:
+        """审批所需的 (group_openid, member_openid)，事件字段缺失时给出可执行提示。"""
+        group_id = self.group_openid
+        member = self.user_openid
+        if not group_id or not member:
+            raise RuntimeError(
+                f"事件 {self.event_type} 不带 group_openid / user_openid，"
+                "无法定位审批对象；请显式传 member_openid"
+            )
+        return group_id, member
+
+    def _request_id_from_event(self) -> str | None:
+        return getattr(self.event, "join_request_id", None)
+
+    async def approve_join_request(
+        self, member_openid: str | None = None, join_request_id: str | None = None
+    ) -> None:
+        """通过入群申请。需声明 join_approval 权限。
+
+        在 group_join_request 事件上下文里可不传参数（自动取事件字段）。
+        """
+        self._require("join_approval")
+        group_id, member = self._join_fields()
+        jid = join_request_id if join_request_id is not None else self._request_id_from_event()
+        await self.framework.group_admin.approve_join(group_id, member, jid)
+
+    async def decline_join_request(
+        self,
+        member_openid: str | None = None,
+        reason: str | None = None,
+        blacklist: bool = False,
+    ) -> None:
+        """拒绝入群申请，可带拒绝理由并可选同时拉黑。需声明 join_approval 权限。
+
+        在 group_join_request 事件上下文里可不传 member_openid（自动取事件字段）。
+        """
+        self._require("join_approval")
+        group_id, member = self._join_fields()
+        jid = self._request_id_from_event()
+        await self.framework.group_admin.decline_join(
+            group_id, member, jid, reason=reason, blacklist=blacklist
+        )
+
+    async def mute_member(self, member_openid: str | None = None, minutes: int = 10) -> None:
+        """禁言群成员（minutes 为分钟数，上限 30 天）。需声明 mute 权限。
+
+        member_openid 缺省时：事件上下文取事件相关用户
+        （group_join_request 取申请人、群消息取发言人，即「禁言自己」演示场景）。
+        """
+        self._require("mute")
+        group_id = self.group_openid
+        if not group_id:
+            raise RuntimeError(f"事件 {self.event_type} 不带 group_openid，无法禁言")
+        member = member_openid or self.user_openid
+        if not member:
+            raise RuntimeError("缺少 member_openid（事件里也没有 user_openid）")
+        await self.framework.group_admin.mute_member(group_id, member, minutes)
+
+    async def unmute_member(self, member_openid: str | None = None) -> None:
+        """解除禁言。需声明 mute 权限。member_openid 缺省时同 mute_member。"""
+        self._require("mute")
+        group_id = self.group_openid
+        if not group_id:
+            raise RuntimeError(f"事件 {self.event_type} 不带 group_openid，无法解禁")
+        member = member_openid or self.user_openid
+        if not member:
+            raise RuntimeError("缺少 member_openid（事件里也没有 user_openid）")
+        await self.framework.group_admin.unmute_member(group_id, member)
+
+    async def get_mute_setting(self) -> dict:
+        """查询当前群禁言状态（全员禁言规则 + 禁言中成员）。需声明 mute 权限。"""
+        self._require("mute")
+        group_id = self.group_openid
+        if not group_id:
+            raise RuntimeError(f"事件 {self.event_type} 不带 group_openid，无法查询禁言状态")
+        return await self.framework.group_admin.get_mute_setting(group_id)

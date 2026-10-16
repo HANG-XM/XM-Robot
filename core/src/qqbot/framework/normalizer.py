@@ -61,6 +61,23 @@ def _author_dict(message: Any, fallback_openid: str) -> dict:
     return {"openid": fallback_openid}
 
 
+def _mentions_list(message: Any) -> list[str] | None:
+    """提取消息里被 @ 成员的 openid 列表（群聊 member_openid，其余兜底 id）。
+
+    群禁言等管理场景需要定位「被 @ 的人」；平台在
+    GROUP_AT_MESSAGE_CREATE / GROUP_MESSAGE_CREATE 事件体里带 mentions。
+    """
+    mentions = getattr(message, "mentions", None)
+    if not mentions:
+        return None
+    out: list[str] = []
+    for u in mentions:
+        oid = getattr(u, "member_openid", None) or getattr(u, "id", None)
+        if oid:
+            out.append(oid)
+    return out or None
+
+
 @dataclass
 class MessageEvent:
     """标准化后的消息事件，贯穿框架与插件体系。
@@ -78,6 +95,7 @@ class MessageEvent:
     message_type: int = 0
     media: list[dict] | None = None
     author: dict | None = None
+    mentions: list[str] | None = None
     message_scene: str = "c2c"
     raw: Any = None
 
@@ -94,6 +112,7 @@ class MessageEvent:
             "message_type": self.message_type,
             "media": self.media,
             "author": self.author,
+            "mentions": self.mentions,
             "message_scene": self.message_scene,
         }
 
@@ -144,6 +163,7 @@ class EventNormalizer:
             message_type=getattr(message, "message_type", None) or 0,
             media=_media_list(message),
             author=_author_dict(message, openid),
+            mentions=_mentions_list(message),
             message_scene="group",
             raw=message,
         )
