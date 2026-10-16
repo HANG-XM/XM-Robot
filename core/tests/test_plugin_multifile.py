@@ -1,4 +1,4 @@
-"""多文件插件：加载、类选择、模块命名、卸载清理、重载生效。
+"""多文件插件：加载、类选择、模块命名、卸载清理、卸载后重载生效。
 
 覆盖 loader 的包式加载（`submodule_search_locations`）：插件目录即包目录，
 `from .helper import x` / `from .handlers.msg import y` 必须能解析，且子模块
@@ -160,7 +160,7 @@ def test_unload_does_not_touch_similar_name(tmp_path):
     unload_module("demox")
 
 
-def test_reload_picks_up_helper_change(tmp_path):
+def test_unload_then_load_picks_up_helper_change(tmp_path):
     """改 helper.py 后重新加载：新代码必须生效（旧的子模块已被清掉）。"""
     d = make_plugin(tmp_path)
     load_plugin(d, framework=None, registry=CommandRegistry())

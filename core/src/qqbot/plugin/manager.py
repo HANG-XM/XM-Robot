@@ -258,13 +258,18 @@ class PluginManager:
 
     @staticmethod
     def _restore_modules(before_modules: dict[str, Any]) -> None:
-        """把 sys.modules 中的插件模块恢复到快照状态（移除新增、还原被覆盖）。"""
+        """把 sys.modules 中的插件模块恢复到快照状态（移除新增、还原被覆盖、补回被清）。"""
         for key in [k for k in list(sys.modules) if k.startswith("qqbot_plugin_")]:
             if key in before_modules:
                 if sys.modules[key] is not before_modules[key]:
                     sys.modules[key] = before_modules[key]
             else:
                 sys.modules.pop(key, None)
+        # 上面只遍历「当前存在」的键；加载前被清掉的旧子模块已经不在 sys.modules 里，
+        # 遍历不到 —— 必须显式补回，否则回滚后 sys.modules 与活着的旧实例不一致
+        # （插件函数体内的相对导入会静默绑到「加载失败的新代码」上）。
+        for key, mod in before_modules.items():
+            sys.modules.setdefault(key, mod)
 
     def _require_plugin(self, name: str) -> Plugin:
         plugin = self.plugins.get(name)

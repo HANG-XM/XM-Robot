@@ -197,9 +197,16 @@ def _load_module(name: str, main_path: Path) -> ModuleType:
     `submodule_search_locations` 让 importlib 把它当作包，于是插件内的
     `from .helper import x` / `from .handlers.msg import y` 都能解析。
     入口与子模块统一用 `_FreshSourceLoader`，热重载不命中陈旧 .pyc。
+    另外这里会**先清掉上一轮的子模块**：sys.modules 命中缓存时 importlib 直接返回旧
+    对象、不再读盘，于是新 main.py 里的 `from . import helper` 会拿到旧代码。
     """
     module_name = f"{_MODULE_PREFIX}{name}"
     plugin_dir = str(main_path.parent)
+    # 前缀必须带 `.`：否则插件 `a` 会误清 `ab` 的子模块。
+    for key in [
+        k for k in list(sys.modules) if k.startswith(f"{module_name}.")
+    ]:
+        sys.modules.pop(key, None)
     _seed_fresh_finders(main_path.parent)
     loader = _FreshSourceLoader(module_name, str(main_path))
     spec = importlib.util.spec_from_file_location(

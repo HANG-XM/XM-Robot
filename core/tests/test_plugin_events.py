@@ -6,6 +6,7 @@ PluginContext 权限门」这条完整链路。
 """
 
 import asyncio
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -392,4 +393,68 @@ def test_on_load_sees_kv_merged_config(env):
 
     plugin = env.manager.plugins["cfgloader"]
     assert plugin.config_seen == {"greeting": "kv"}
+    asyncio.run(env.manager.unload_all())
+
+
+def test_reload_refreshes_submodule(env):
+    """热重载必须让**子模块**的改动生效（走真实 PluginManager.reload）。
+
+    回归：reload 只覆盖顶层模块，子模块仍留在 sys.modules 里，于是新 main.py 的
+    `from . import helper` 命中缓存拿到旧对象 —— 表现为「重载只让 main.py 生效，
+    插件目录下其它文件永远跑旧代码」，且 reload 仍返回 ok=True（静默失败）。
+    """
+    d = make_event_plugin(env.root, "welcomer", [EVENT_GROUP_MEMBER_ADD], "self.seen = helper.VALUE")
+    main = d / "main.py"
+    main.write_text(
+        main.read_text(encoding="utf-8").replace(
+            "from qqbot.plugin import", "from . import helper\nfrom qqbot.plugin import"
+        ),
+        encoding="utf-8",
+    )
+    (d / "helper.py").write_text('VALUE = "v1"\n', encoding="utf-8")
+
+    asyncio.run(env.manager.load_all())
+    asyncio.run(env.dispatcher.dispatch_event(_member_event()))
+    assert env.manager.plugins["welcomer"].seen == "v1"
+
+    # 只改 helper.py，main.py 一个字不动
+    (d / "helper.py").write_text('VALUE = "v2"\n', encoding="utf-8")
+    result = asyncio.run(env.manager.reload("welcomer"))
+    assert result["ok"] is True
+
+    asyncio.run(env.dispatcher.dispatch_event(_member_event()))
+    assert env.manager.plugins["welcomer"].seen == "v2"
+    asyncio.run(env.manager.unload_all())
+
+
+def test_failed_reload_restores_old_submodules(env):
+    """重载失败回滚：旧实例的子模块必须回到 sys.modules。
+
+    加载前会清掉旧子模块（否则新 main.py 会拿到旧对象）；加载失败时必须把它们
+    放回去，否则 sys.modules 与活着的旧实例不一致 —— 之后函数内的相对导入会
+    静默绑到「加载失败的新代码」上。
+    """
+    d = make_event_plugin(env.root, "welcomer", [EVENT_GROUP_MEMBER_ADD], "self.seen = helper.VALUE")
+    main = d / "main.py"
+    main.write_text(
+        main.read_text(encoding="utf-8").replace(
+            "from qqbot.plugin import", "from . import helper\nfrom qqbot.plugin import"
+        ),
+        encoding="utf-8",
+    )
+    (d / "helper.py").write_text('VALUE = "v1"\n', encoding="utf-8")
+    asyncio.run(env.manager.load_all())
+
+    old_helper = sys.modules["qqbot_plugin_welcomer.helper"]
+
+    main.write_text("def broken(:\n", encoding="utf-8")  # 语法错误：加载阶段即失败
+    result = asyncio.run(env.manager.reload("welcomer"))
+    assert result["ok"] is False
+
+    assert env.manager.plugins.get("welcomer") is not None
+    assert env.manager.find_event_handlers(EVENT_GROUP_MEMBER_ADD)
+    assert sys.modules.get("qqbot_plugin_welcomer.helper") is old_helper
+
+    asyncio.run(env.dispatcher.dispatch_event(_member_event()))
+    assert env.manager.plugins["welcomer"].seen == "v1"
     asyncio.run(env.manager.unload_all())
