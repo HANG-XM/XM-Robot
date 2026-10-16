@@ -228,3 +228,35 @@ class PluginContext:
         if not group_id:
             raise RuntimeError(f"事件 {self.event_type} 不带 group_openid，无法查询禁言状态")
         return await self.framework.group_admin.get_mute_setting(group_id)
+
+    # ---------- 撤回消息（需权限声明） ----------
+
+    async def recall_message(self, message_id: str | None = None) -> None:
+        """撤回消息。需声明 recall 权限。
+
+        message_id 缺省时取「触发本命令的那条消息」（event.msg_id）。
+        按事件形态自动分流：带 group_openid 走群聊撤回，否则走单聊。
+
+        **平台约束**（不是框架的）：
+        - 只能撤 2 分钟内的消息；
+        - 群聊：机器人为群管理员时可撤自己的 + 普通成员的消息，为普通成员时只能撤自己的；
+        - 单聊：**只能撤机器人自己发出的消息** —— 单聊命令上下文里缺省的
+          event.msg_id 是「用户发来的消息」，撤它会失败，此时请显式传
+          ctx.reply(...) 返回值里的 id。
+        """
+        self._require("recall")
+        mid = message_id or getattr(self.event, "msg_id", "") or ""
+        if not mid:
+            raise RuntimeError(
+                f"事件 {self.event_type} 没有 msg_id，无法撤回触发消息；"
+                "请显式传 message_id（例如 ctx.reply() 返回值里的 id）"
+            )
+        group_id = self.group_openid
+        if group_id:
+            await self.framework.recall.recall_group(group_id, mid)
+            return
+        openid = self.user_openid
+        if openid:
+            await self.framework.recall.recall_c2c(openid, mid)
+            return
+        raise RuntimeError("事件既不带 group_openid 也不带 user_openid，无法定位撤回目标")

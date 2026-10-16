@@ -31,6 +31,15 @@ from qqbot.framework.events import (
     BotEvent,
 )
 from qqbot.plugin.decorators import on_command, on_event
+from qqbot.framework.errors import (
+    ActivePermissionError,
+    ActiveQuotaExceededError,
+    GroupAdminError,
+    QQBotFrameworkError,
+    RecallError,
+    ReplyExhaustedError,
+    WakeupIntervalError,
+)
 
 
 class Plugin:
@@ -64,6 +73,13 @@ __all__ = [
     "on_command",
     "on_event",
     "BotEvent",
+    "QQBotFrameworkError",
+    "ReplyExhaustedError",
+    "ActivePermissionError",
+    "ActiveQuotaExceededError",
+    "WakeupIntervalError",
+    "GroupAdminError",
+    "RecallError",
     "ALL_EVENTS",
     "EVENT_LABELS",
     "EVENT_GROUP_ADD_ROBOT",

@@ -8,19 +8,31 @@
 - 禁言查询：GET 同 URL，30 QPM，返回全员禁言规则 + 禁言中成员列表。
 
 设计：与 ActiveMessageService 同范式 —— set_api() 由客户端就绪后注入，
-ApiError 统一包装为 GroupAdminError（带平台错误码），60 QPM 用信号量串行化。
+平台异常统一包装为 GroupAdminError（带平台错误码），60 QPM 用信号量串行化。
+捕获用 RuntimeError（= 全部 botpy 异常的共同基类）而非 ApiError：
+botpy 的 HTTP 层错误类（ForbiddenError / NotFoundError / SequenceNumberError /
+ServerError 等）直接继承 RuntimeError，不是 ApiError 子类。
 """
 
 import asyncio
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from botpy.errors import ApiError
-
 from qqbot.framework.errors import GroupAdminError
 from qqbot.logging import get_logger
 
 log = get_logger("group_admin")
+
+
+def _err_code(e: BaseException) -> str:
+    """取平台错误码的可读表示。
+
+    botpy 只在业务码非 0 时才给异常附加 code 属性；HTTP 层错误
+    （ForbiddenError / NotFoundError / ServerError 等）没有 code，
+    此时退化为响应类名，避免直接访问 e.code 抛 AttributeError。
+    """
+    code = getattr(e, "code", 0) or 0
+    return str(code) if code else type(e).__name__
 
 
 class GroupAdminService:
@@ -57,9 +69,9 @@ class GroupAdminService:
                     op="approve",
                     join_request_id=join_request_id,
                 )
-            except ApiError as e:
+            except RuntimeError as e:
                 raise GroupAdminError(
-                    f"入群审批失败(平台 {e.code})：group={group_openid} member={member_openid}"
+                    f"入群审批失败(平台 {_err_code(e)})：group={group_openid} member={member_openid}"
                 ) from e
         log.info("入群审批通过：group={} member={}", group_openid, member_openid)
 
@@ -83,9 +95,9 @@ class GroupAdminService:
                     reject_reason=reason,
                     add_to_member_blacklist=blacklist,
                 )
-            except ApiError as e:
+            except RuntimeError as e:
                 raise GroupAdminError(
-                    f"入群拒绝失败(平台 {e.code})：group={group_openid} member={member_openid}"
+                    f"入群拒绝失败(平台 {_err_code(e)})：group={group_openid} member={member_openid}"
                 ) from e
         log.info(
             "入群申请已拒绝：group={} member={} 理由={} 拉黑={}",
@@ -125,9 +137,9 @@ class GroupAdminService:
         async with self._sem:
             try:
                 return await self.api.get_group_mute_setting(group_openid=group_openid)
-            except ApiError as e:
+            except RuntimeError as e:
                 raise GroupAdminError(
-                    f"禁言查询失败(平台 {e.code})：group={group_openid}"
+                    f"禁言查询失败(平台 {_err_code(e)})：group={group_openid}"
                 ) from e
 
     async def _set_mute(self, group_openid: str, members: list[dict]) -> None:
@@ -139,7 +151,7 @@ class GroupAdminService:
                 await self.api.set_group_mute_setting(
                     group_openid=group_openid, members=members
                 )
-            except ApiError as e:
+            except RuntimeError as e:
                 raise GroupAdminError(
-                    f"禁言设置失败(平台 {e.code})：group={group_openid}"
+                    f"禁言设置失败(平台 {_err_code(e)})：group={group_openid}"
                 ) from e

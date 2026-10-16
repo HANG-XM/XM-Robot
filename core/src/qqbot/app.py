@@ -15,6 +15,7 @@ from qqbot.framework.bus import EventBus
 from qqbot.framework.client import QQBotClient
 from qqbot.framework.dispatcher import Dispatcher
 from qqbot.framework.group_admin import GroupAdminService
+from qqbot.framework.recall import MessageRecallService
 from qqbot.framework.reply_manager import ReplyManager
 from qqbot.framework.rich_media import RichMediaService
 from qqbot.framework.sender import MessageSender
@@ -43,6 +44,7 @@ class QQBotApp:
         active_service: ActiveMessageService | None = None,
         rich_media: RichMediaService | None = None,
         group_admin: GroupAdminService | None = None,
+        recall: MessageRecallService | None = None,
     ) -> None:
         self.settings = settings
         self.bus = bus
@@ -53,6 +55,7 @@ class QQBotApp:
         self.active_service = active_service
         self.rich_media = rich_media
         self.group_admin = group_admin
+        self.recall = recall
         # 反注框架门面：dispatcher 构造 PluginContext 时使用，插件经 ctx.framework 触达能力
         self.dispatcher.framework = self
         if self.plugin_manager is not None:
@@ -158,6 +161,8 @@ class QQBotApp:
             self.rich_media.set_api(self.client.api)
         if self.group_admin is not None:
             self.group_admin.set_api(self.client.api)
+        if self.recall is not None:
+            self.recall.set_api(self.client.api)
 
         self._bot_status = "connecting"
         self._client_task = asyncio.create_task(

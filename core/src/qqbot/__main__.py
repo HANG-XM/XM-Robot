@@ -11,6 +11,7 @@ from qqbot.framework.active_service import ActiveMessageService
 from qqbot.framework.bus import EventBus
 from qqbot.framework.dispatcher import Dispatcher
 from qqbot.framework.group_admin import GroupAdminService
+from qqbot.framework.recall import MessageRecallService
 from qqbot.framework.reply_manager import ReplyManager
 from qqbot.framework.rich_media import RichMediaService
 from qqbot.framework.sender import MessageSender
@@ -37,6 +38,7 @@ def main() -> None:
     active_service = ActiveMessageService(api=None, storage=storage_db)
     rich_media = RichMediaService(api=None)
     group_admin = GroupAdminService(api=None)
+    recall = MessageRecallService(api=None)
     plugin_manager = PluginManager(plugins_dir=settings.plugins_dir, watch_plugins=settings.watch_plugins)
     dispatcher = Dispatcher(
         bus=bus,
@@ -56,6 +58,7 @@ def main() -> None:
             active_service=active_service,
             rich_media=rich_media,
             group_admin=group_admin,
+            recall=recall,
         )
         asyncio.run(app.run())
     except KeyboardInterrupt:

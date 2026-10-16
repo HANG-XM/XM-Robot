@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "示例插件：入群自动审批 + 禁言命令演示（0.3.2 验收用）"
 
 [permissions]
-require = ["reply", "active_message", "join_approval", "mute"]
+require = ["reply", "active_message", "join_approval", "mute", "recall"]
 
 [config]
 # off = 仅通知；approve = 自动通过；decline = 自动拒绝

@@ -28,3 +28,14 @@ class WakeupIntervalError(QQBotFrameworkError):
 
 class GroupAdminError(QQBotFrameworkError):
     """群管理操作失败（入群审批 / 禁言），携带平台错误码的场景。"""
+
+
+class RecallError(QQBotFrameworkError):
+    """撤回消息失败（超时限 / 无权限 / 参数无效等平台拒绝）。
+
+    平台错误码对照（来源：官方「撤回群聊消息」「撤回单聊消息」错误码表，2026-10 核对）：
+    - 40064004 已超出消息撤回时限（群 / 单聊都有，超过 2 分钟）
+    - 40062003 无操作权限（群：机器人不是群管理员，或消息不是普通成员发的）
+    - 40061001 请求参数无效 / 40061002 msgid 无效 / 306009 user_openid 无效
+    - 50065001 平台撤回失败，可稍后重试
+    """

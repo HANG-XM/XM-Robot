@@ -12,7 +12,7 @@ from botpy.errors import ApiError
 
 from qqbot.framework.errors import GroupAdminError
 from qqbot.framework.events import BotEvent
-from qqbot.framework.group_admin import GroupAdminService
+from qqbot.framework.group_admin import GroupAdminService, _err_code
 from qqbot.framework.normalizer import EventNormalizer
 from qqbot.plugin.context import PluginContext
 
@@ -186,6 +186,27 @@ def test_api_error_wrapped_with_code():
         asyncio.run(svc.mute_member("G1", "M1", 10))
     with pytest.raises(GroupAdminError, match="40062003"):
         asyncio.run(svc.get_mute_setting("G1"))
+
+
+def test_http_layer_error_wrapped_too():
+    """botpy 的 HTTP 层错误（403/404/429/5xx）也继承 RuntimeError、不是 ApiError 子类。"""
+    from botpy.errors import ForbiddenError
+
+    svc, _ = make_service(error=ForbiddenError("无权限"))
+    with pytest.raises(GroupAdminError, match="ForbiddenError"):
+        asyncio.run(svc.approve_join("G1", "M1"))
+    with pytest.raises(GroupAdminError, match="ForbiddenError"):
+        asyncio.run(svc.mute_member("G1", "M1", 10))
+    with pytest.raises(GroupAdminError, match="ForbiddenError"):
+        asyncio.run(svc.get_mute_setting("G1"))
+
+
+def test_err_code_falls_back_to_class_name():
+    """无 code 属性时退化到响应类名 —— 直接访问 e.code 会抛 AttributeError。"""
+    from botpy.errors import ForbiddenError
+
+    assert _err_code(ForbiddenError("x")) == "ForbiddenError"
+    assert _err_code(ApiError("x", 40062003)) == "40062003"
 
 
 # ---------- ctx 层：权限门 ----------
