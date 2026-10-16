@@ -172,7 +172,8 @@ class PluginContext:
         在 group_join_request 事件上下文里可不传参数（自动取事件字段）。
         """
         self._require("join_approval")
-        group_id, member = self._join_fields()
+        group_id, event_member = self._join_fields()
+        member = member_openid or event_member
         jid = join_request_id if join_request_id is not None else self._request_id_from_event()
         await self.framework.group_admin.approve_join(group_id, member, jid)
 
@@ -187,7 +188,8 @@ class PluginContext:
         在 group_join_request 事件上下文里可不传 member_openid（自动取事件字段）。
         """
         self._require("join_approval")
-        group_id, member = self._join_fields()
+        group_id, event_member = self._join_fields()
+        member = member_openid or event_member
         jid = self._request_id_from_event()
         await self.framework.group_admin.decline_join(
             group_id, member, jid, reason=reason, blacklist=blacklist

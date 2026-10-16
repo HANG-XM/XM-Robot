@@ -50,9 +50,14 @@ class GroupAdminDemoPlugin(Plugin):
     @on_command("mute", aliases=["禁言"], permission="admin")
     async def mute_cmd(self, ctx) -> None:
         """/mute [分钟] [@某人]：缺省禁言发送者本人。"""
-        minutes = int(_cfg_str(ctx, "default_mute_minutes", "10"))
-        if ctx.args and ctx.args[0].isdigit():
-            minutes = int(ctx.args[0])
+        try:
+            minutes = int(_cfg_str(ctx, "default_mute_minutes", "10"))
+        except ValueError:
+            minutes = 10
+        for token in ctx.args:
+            if token.isdigit():
+                minutes = int(token)
+                break
         target = None
         mentions = getattr(ctx.event, "mentions", None) or []
         if mentions:

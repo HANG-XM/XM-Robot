@@ -256,3 +256,20 @@ def test_to_payload_contains_mentions():
     event = group_message_event(mentions=[SimpleNamespace(member_openid="AT1")])
     payload = event.to_payload()
     assert payload["mentions"] == ["AT1"]
+
+
+# ---------- 回归：显式传入的 member_openid 必须生效 ----------
+
+def test_ctx_approve_honours_explicit_member():
+    """显式传 member_openid 时，不能静默改用事件里的 user_openid。"""
+    ctx = make_ctx(join_event(), permissions=["join_approval"])
+    asyncio.run(ctx.approve_join_request(member_openid="OTHER_MEMBER"))
+    kw = ctx.framework.group_admin.api.calls[0][1]
+    assert kw["member_openid"] == "OTHER_MEMBER"
+
+
+def test_ctx_decline_honours_explicit_member():
+    ctx = make_ctx(join_event(), permissions=["join_approval"])
+    asyncio.run(ctx.decline_join_request(member_openid="OTHER_MEMBER", reason="x"))
+    kw = ctx.framework.group_admin.api.calls[0][1]
+    assert kw["member_openid"] == "OTHER_MEMBER"
