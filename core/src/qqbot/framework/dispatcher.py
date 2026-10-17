@@ -1,12 +1,13 @@
 """消息分发器：创建回复上下文、发布事件、解析并执行插件命令。"""
 
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, replace
 from typing import Any
 
 from qqbot.command.parser import parse
 from qqbot.framework.bus import EventBus
 from qqbot.framework.events import EVENT_INTERACTION_CREATE
-from qqbot.framework.normalizer import MessageEvent
+from qqbot.framework.normalizer import EVENT_GROUP_AT, MessageEvent
 from qqbot.framework.notify import publish_notify
 from qqbot.framework.reply_manager import ReplyManager
 from qqbot.framework.sender import event_scene, reply_credential
@@ -20,6 +21,55 @@ log = get_logger("dispatcher")
 # PUT /interactions/{interaction_id} 回应；其他类型（消息反馈 / 清空会话 / 进出故事集 /
 # 切换模型 / 授权等）无需回应」。
 _INTERACTION_ACK_TYPES = (11, 12)
+
+
+# 消息开头连续的 @ 段。平台在「接收所有消息」的群里**不剥** @机器人 —— 实测
+# content = '<@4CAF125DA82FA9672D47A3C45BF95748> /menu'，事件是
+# GROUP_MESSAGE_CREATE，且全程没有 GROUP_AT_MESSAGE_CREATE。
+# 形态：'<@' + openid + '>'，@全体成员是 '<@all>'；全库没有 '<@!…>' 形态。
+_LEADING_MENTION = re.compile(r"^\s*<@([^>\s]{1,64})>\s*")
+
+
+def _split_leading_mentions(content: str) -> tuple[list[str], str]:
+    """拆出开头连续的 @ 段，返回 (openid 列表, 剥掉该段后的文本)。
+
+    只处理开头。正文中段的 @ 是命令参数（`/mute @某人 10`），剥掉会让 args 错位。
+    """
+    ids: list[str] = []
+    rest = content or ""
+    while True:
+        m = _LEADING_MENTION.match(rest)
+        if not m:
+            return ids, rest
+        ids.append(m.group(1))
+        rest = rest[m.end():]
+
+
+def _is_bot_mention(oid: str, bot_ids: set[str], mention_ids: set[str]) -> bool:
+    """判断被 @ 的 openid 是不是机器人。两条依据任一成立即可。
+
+    1. 平台在 mentions 项里给了 `bot: True`；
+    2. 该 openid **不在** mentions 里 —— 人被 @ 一定会进 mentions（要收通知），
+       机器人自己不进去。所以「content 里有、mentions 里没有」只可能是机器人
+       （或 @全体成员 `<@all>`）。
+    """
+    return oid in bot_ids or oid not in mention_ids
+
+
+def _strip_bot_leading_mentions(content: str, event: MessageEvent) -> tuple[str, bool]:
+    """剥掉开头的机器人 @ 段，返回 (新文本, 本条是否 @ 了机器人)。
+
+    开头 @ 段里**至少有一个**是机器人时，整段剥掉（含夹在中间的人类 @）——
+    这样 `@小梦 @张三 /mute 10` 剥完是 `/mute 10`，目标仍在 `event.mentions` 里。
+    一个机器人都没有时原样返回，`@张三 /menu` 不会被误触发。
+    """
+    ids, rest = _split_leading_mentions(content)
+    if not ids:
+        return content, False
+    bot_ids = set(event.bot_mentions or [])
+    mention_ids = set(event.mentions or [])
+    at_bot = any(_is_bot_mention(oid, bot_ids, mention_ids) for oid in ids)
+    return (rest, True) if at_bot else (content, False)
 
 
 @dataclass
@@ -60,6 +110,22 @@ class Dispatcher:
 
     async def dispatch(self, event: MessageEvent) -> DispatchResult:
         """分发消息事件，返回 DispatchResult（含命中命令、执行状态与失败原因）。"""
+        # a0. 机器人自己发的消息整条丢弃：不建回复上下文、不写库、不发布总线、
+        #     不匹配命令。platform 在 author 里给了 bot 标记（实测本机库里就有别的
+        #     机器人被当普通消息入库，随后被违禁词扫到）。
+        if (event.author or {}).get("bot") is True:
+            log.debug("丢弃机器人消息：user={} event={}", event.user_openid, event.event_type)
+            return DispatchResult()
+
+        # a1. 判定本条是否 @ 了机器人，并算出「剥掉开头 @ 段」后的文本。
+        #     写库与总线仍用原文（只把 at_bot 补进事件），只有命令体用它。
+        body, at_bot = _strip_bot_leading_mentions(event.content, event)
+        if event.event_type == EVENT_GROUP_AT:
+            at_bot = True
+        if at_bot:
+            log.debug("@ 剥离：{!r} -> {!r}", event.content, body)
+        event = replace(event, at_bot=at_bot)
+
         # a. 创建被动回复上下文（决定该 msg_id 的可用次数与有效期）
         self.reply_manager.create_context(event.msg_id, event.event_type, event.message_scene)
 
@@ -88,10 +154,10 @@ class Dispatcher:
         # d. 按规则判断是否尝试匹配命令
         if self.plugin_manager is None or self.settings is None:
             return DispatchResult()
-        if not self._should_match_command(event):
+        if not self._should_match_command(event, at_bot):
             return DispatchResult()
 
-        parsed = parse(event.content, self.settings.command_prefix)
+        parsed = parse(body, self.settings.command_prefix)
         if parsed is None:
             return DispatchResult()
         name, args = parsed
@@ -107,12 +173,21 @@ class Dispatcher:
         # e. 构造插件上下文
         plugin = self.plugin_manager.plugins.get(cmd.plugin_name)
         declared = getattr(plugin, "permissions", []) if plugin else []
+        # e1. 命中命令后，插件看到的是「无 @机器人、无前缀」的命令体（保留命令名）。
+        #     未命中命令的消息走不到这里，也就不会创建副本。
+        prefix = self.settings.command_prefix
+        command_body = body.strip()
+        if prefix and command_body.startswith(prefix):
+            command_body = command_body[len(prefix):].lstrip()
         ctx = PluginContext(
-            event=event,
+            event=replace(event, content=command_body),
             framework=self.framework,
             plugin_name=cmd.plugin_name,
             declared_permissions=declared,
         )
+        # PluginContext.__init__ 用 event.content 填 raw_content，而上面传进去的
+        # event 已是命令体 —— 补回原文，否则插件再也拿不到平台原文。
+        ctx.raw_content = event.content
         ctx.args = args
         # 注入插件配置（toml 默认值 + KV 覆盖，由 PluginManager 合并）
         ctx.config = plugin.config if plugin is not None else {}
@@ -220,8 +295,14 @@ class Dispatcher:
             # 兜底失败不能再抛：它已经在 plugin 异常处理的 finally 里
             log.exception("兜底回应互动事件失败：event_id={}", event.event_id)
 
-    def _should_match_command(self, event: MessageEvent) -> bool:
-        """根据 command_prefix 与 no_prefix 配置判断是否尝试匹配命令。"""
+    def _should_match_command(self, event: MessageEvent, at_bot: bool = False) -> bool:
+        """根据 command_prefix 与 no_prefix 配置判断是否尝试匹配命令。
+
+        at_bot：本条消息是否 @ 了机器人（由 dispatch 在剥离 @ 段时判定）。
+        不能用 `event_type == GROUP_AT_MESSAGE_CREATE` 替代 —— 开了全量的群里，
+        @机器人 只推 GROUP_MESSAGE_CREATE，那个判断永远为假，`no_prefix.group_at`
+        就成了死配置。
+        """
         prefix = self.settings.command_prefix
         # 有前缀：始终尝试匹配（parser 会过滤非前缀消息）
         if prefix:
@@ -232,9 +313,9 @@ class Dispatcher:
         if event.message_scene == "c2c":
             return no_prefix.private
 
-        # 群聊
-        if event.event_type == "GROUP_AT_MESSAGE_CREATE":
+        # 群聊：先看有没有 @ 机器人，再看「全量里不带 @ 的裸指令」
+        if at_bot:
             return no_prefix.group_at
-        if event.event_type == "GROUP_MESSAGE_CREATE":
+        if event.event_type in (EVENT_GROUP_AT, "GROUP_MESSAGE_CREATE"):
             return no_prefix.group_all
         return False

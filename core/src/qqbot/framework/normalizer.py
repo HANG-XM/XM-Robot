@@ -61,21 +61,30 @@ def _author_dict(message: Any, fallback_openid: str) -> dict:
     return {"openid": fallback_openid}
 
 
-def _mentions_list(message: Any) -> list[str] | None:
-    """提取消息里被 @ 成员的 openid 列表（群聊 member_openid，其余兜底 id）。
+def _split_mentions(message: Any) -> tuple[list[str] | None, list[str] | None]:
+    """把 mentions 拆成 (人类 openid 列表, 机器人 openid 列表)。
 
     群禁言等管理场景需要定位「被 @ 的人」；平台在
     GROUP_AT_MESSAGE_CREATE / GROUP_MESSAGE_CREATE 事件体里带 mentions。
+
+    平台在 User 结构里给了 `bot: bool`。**没有这个字段的项按人类处理**
+    （保守：宁可少剥一个 @，也不要把真人 @ 当机器人剥掉）。机器人一项
+    都不识别时，dispatcher 会退回「不在 mentions 里就是机器人」的判定。
     """
     mentions = getattr(message, "mentions", None)
     if not mentions:
-        return None
-    out: list[str] = []
+        return None, None
+    humans: list[str] = []
+    bots: list[str] = []
     for u in mentions:
         oid = getattr(u, "member_openid", None) or getattr(u, "id", None)
-        if oid:
-            out.append(oid)
-    return out or None
+        if not oid:
+            continue
+        if getattr(u, "bot", None) is True:
+            bots.append(oid)
+        else:
+            humans.append(oid)
+    return humans or None, bots or None
 
 
 @dataclass
@@ -96,6 +105,8 @@ class MessageEvent:
     media: list[dict] | None = None
     author: dict | None = None
     mentions: list[str] | None = None
+    bot_mentions: list[str] | None = None
+    at_bot: bool = False
     message_scene: str = "c2c"
     raw: Any = None
 
@@ -113,6 +124,8 @@ class MessageEvent:
             "media": self.media,
             "author": self.author,
             "mentions": self.mentions,
+            "bot_mentions": self.bot_mentions,
+            "at_bot": self.at_bot,
             "message_scene": self.message_scene,
         }
 
@@ -152,6 +165,7 @@ class EventNormalizer:
     @staticmethod
     def _from_group(message: Any, event_type: str) -> MessageEvent:
         openid = getattr(message.author, "member_openid", None) or ""
+        humans, bots = _split_mentions(message)
         return MessageEvent(
             id=getattr(message, "event_id", None) or "",
             event_type=event_type,
@@ -163,7 +177,8 @@ class EventNormalizer:
             message_type=getattr(message, "message_type", None) or 0,
             media=_media_list(message),
             author=_author_dict(message, openid),
-            mentions=_mentions_list(message),
+            mentions=humans,
+            bot_mentions=bots,
             message_scene="group",
             raw=message,
         )
