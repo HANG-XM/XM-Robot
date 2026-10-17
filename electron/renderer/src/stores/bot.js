@@ -46,7 +46,7 @@ export const useBotStore = defineStore("bot", {
         useMessagesStore().list = [];
         useLogsStore().list = [];
         try {
-          await useMessagesStore().fetchRecent(100);
+          await useMessagesStore().fetchRecent();
         } catch {
           // 回填失败不阻塞恢复
         }

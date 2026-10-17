@@ -1,18 +1,51 @@
 <script setup>
-import { nextTick, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 
 const props = defineProps({
   logs: { type: Array, default: () => [] },
+  /** asc：旧的在上（新日志往下追加）/ desc：新的在上 */
+  order: { type: String, default: "asc" },
 });
 
 const box = ref(null);
 
-// 新日志到达时自动滚动到底部
+/**
+ * 渲染顺序。**只在渲染这一层反转，不动传进来的数组** ——
+ * 父组件的存储顺序一旦被反转，日志上限的 `splice(0, n)` 就会开始砍最新日志。
+ */
+const shown = computed(() => (props.order === "desc" ? props.logs.slice().reverse() : props.logs));
+
+/** 「跟着最新走」在哪一端：正序在底部，逆序在顶部。 */
+function isNearLatest(el) {
+  if (props.order === "desc") return el.scrollTop <= 40;
+  return el.scrollTop + el.clientHeight >= el.scrollHeight - 40;
+}
+
+function jumpToLatest() {
+  const el = box.value;
+  if (!el) return;
+  el.scrollTop = props.order === "desc" ? 0 : el.scrollHeight;
+}
+
+// 新日志到达时跟随，但**只在用户本来就贴着「最新」那一端时才跟随** ——
+// 否则用户往上翻着看历史，每来一条日志就被拽回去一次，翻不动。
 watch(
   () => props.logs.length,
   async () => {
+    const el = box.value;
+    if (!el) return;
+    const follow = isNearLatest(el); // 必须在 DOM 更新前判断，更新后 scrollHeight 已变
     await nextTick();
-    if (box.value) box.value.scrollTop = box.value.scrollHeight;
+    if (follow) jumpToLatest();
+  }
+);
+
+// 切换正序 / 逆序后，滚动位置在两个方向上语义相反，必须重置，否则停在中间
+watch(
+  () => props.order,
+  async () => {
+    await nextTick();
+    jumpToLatest();
   }
 );
 
@@ -31,13 +64,13 @@ function colorOf(level) {
 
 <template>
   <div ref="box" class="log-view">
-    <div v-for="(l, i) in logs" :key="i" class="line" :style="{ color: colorOf(l.level) }">
+    <div v-for="(l, i) in shown" :key="i" class="line" :style="{ color: colorOf(l.level) }">
       <span class="time">{{ l.time }}</span>
       <span class="level">[{{ l.level }}]</span>
       <span class="name">[{{ l.name }}]</span>
       <span>{{ l.message }}</span>
     </div>
-    <div v-if="!logs.length" class="empty">暂无日志</div>
+    <div v-if="!shown.length" class="empty">暂无日志</div>
   </div>
 </template>
 

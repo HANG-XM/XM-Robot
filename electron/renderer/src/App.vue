@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onMounted, ref, watchEffect } from "vue";
-import { darkTheme, NAlert, NButton, NConfigProvider, NDialogProvider, NLayout, NLayoutSider, NLayoutContent, NMessageProvider } from "naive-ui";
+import { darkTheme, NAlert, NButton, NConfigProvider, NDialogProvider, NLayout, NLayoutSider, NLayoutContent, NMessageProvider, dateZhCN, zhCN } from "naive-ui";
 import NotifyBridge from "./components/NotifyBridge.vue";
 import SideBar from "./components/SideBar.vue";
 import Dashboard from "./pages/Dashboard.vue";
@@ -74,7 +74,7 @@ async function boot() {
   booted = true;
   // 先回填历史再连 WS：增量与回填不交错
   try {
-    await messagesStore.fetchRecent(100);
+    await messagesStore.fetchRecent();
   } catch {
     // 核心暂不可达或无历史：跳过回填
   }
@@ -103,7 +103,7 @@ onMounted(boot);
 </script>
 
 <template>
-  <n-config-provider :theme="theme" :theme-overrides="themeOverrides">
+  <n-config-provider :theme="theme" :theme-overrides="themeOverrides" :locale="zhCN" :date-locale="dateZhCN">
     <n-message-provider>
       <NotifyBridge />
       <n-dialog-provider>

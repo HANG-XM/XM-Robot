@@ -1,5 +1,5 @@
 <script setup>
-import { NButton, NCard, NInput, NSelect, NSpace, useMessage } from "naive-ui";
+import { NButton, NCard, NDatePicker, NInput, NRadioButton, NRadioGroup, NSelect, NSpace, useMessage } from "naive-ui";
 import LogView from "../components/LogView.vue";
 import { useLogsStore } from "../stores/logs";
 
@@ -31,10 +31,23 @@ function exportLogs() {
     <n-space style="margin-bottom: 12px">
       <n-select v-model:value="store.levelFilter" :options="levelOptions" size="small" style="width: 120px" />
       <n-input v-model:value="store.keyword" size="small" placeholder="关键字过滤" style="width: 240px" />
+      <n-radio-group v-model:value="store.order" size="small">
+        <n-radio-button value="asc" title="时间正序：旧的在上，新日志追加到底部">正序</n-radio-button>
+        <n-radio-button value="desc" title="时间逆序：新的在上">逆序</n-radio-button>
+      </n-radio-group>
+      <n-date-picker
+        v-model:value="store.timeRange"
+        type="datetimerange"
+        size="small"
+        clearable
+        style="width: 360px"
+        start-placeholder="开始时间"
+        end-placeholder="结束时间"
+      />
       <n-button size="small" @click="exportLogs">导出</n-button>
     </n-space>
     <n-card size="small" style="flex: 1; overflow: hidden" content-style="height: 100%; padding: 0">
-      <log-view :logs="store.filtered" />
+      <log-view :logs="store.displayed" :order="store.order" />
     </n-card>
   </div>
 </template>
