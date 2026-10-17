@@ -29,8 +29,11 @@ function jumpToLatest() {
 
 // 新日志到达时跟随，但**只在用户本来就贴着「最新」那一端时才跟随** ——
 // 否则用户往上翻着看历史，每来一条日志就被拽回去一次，翻不动。
+// 盯「最后一条元素」而不是 length：MAX_LOGS 满后是 push + splice，长度不变，
+// 盯 length 的 watcher 会静默失效，跟随就停了。props.logs 恒为升序（见 D1），
+// 所以最后一条永远是刚到的。
 watch(
-  () => props.logs.length,
+  () => props.logs[props.logs.length - 1],
   async () => {
     const el = box.value;
     if (!el) return;

@@ -47,7 +47,9 @@ function exportLogs() {
       <n-button size="small" @click="exportLogs">导出</n-button>
     </n-space>
     <n-card size="small" style="flex: 1; overflow: hidden" content-style="height: 100%; padding: 0">
-      <log-view :logs="store.displayed" :order="store.order" />
+      <!-- LogView 自己按 order 反转（它同时用 order 判断「哪端是最新」）。
+           这里必须传未反转的 store.filtered：传 displayed 会转两次，逆序失效。 -->
+      <log-view :logs="store.filtered" :order="store.order" />
     </n-card>
   </div>
 </template>
