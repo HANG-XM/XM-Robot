@@ -30,6 +30,10 @@ class GroupAdminError(QQBotFrameworkError):
     """群管理操作失败（入群审批 / 禁言），携带平台错误码的场景。"""
 
 
+class MenuPanelError(QQBotFrameworkError):
+    """自定义菜单 / 指令面板操作失败，携带平台错误码的场景。"""
+
+
 class InteractionError(QQBotFrameworkError):
     """互动事件（消息按钮点击 / 快捷菜单）回应失败。
 
@@ -48,3 +52,29 @@ class RecallError(QQBotFrameworkError):
     - 40061001 请求参数无效 / 40061002 msgid 无效 / 306009 user_openid 无效
     - 50065001 平台撤回失败，可稍后重试
     """
+
+
+# 11253：接口未对当前机器人开放（平台白名单/内邀）。
+# 批量移除成员、群黑名单、自定义菜单、指令面板均受此白名单约束。
+WHITELIST_REQUIRED_CODE = 11253
+WHITELIST_REQUIRED_MESSAGE = "接口未对当前机器人开放（平台白名单/内邀），错误码 11253"
+
+
+def err_code(e: BaseException) -> str:
+    """取平台错误码的可读表示。
+
+    botpy 只在业务码非 0 时才给异常附加 code 属性；HTTP 层错误
+    （ForbiddenError / NotFoundError / ServerError 等）没有 code，
+    此时退化为响应类名，避免直接访问 e.code 抛 AttributeError。
+    """
+    code = getattr(e, "code", 0) or 0
+    return str(code) if code else type(e).__name__
+
+
+def translate_api_error(
+    e: BaseException, action: str, detail: str, error_cls: type[Exception]
+) -> Exception:
+    """平台异常 -> 框架异常。11253（白名单/内邀）显式翻译，其余带码包装。"""
+    if (getattr(e, "code", 0) or 0) == WHITELIST_REQUIRED_CODE:
+        return QQBotFrameworkError(WHITELIST_REQUIRED_MESSAGE)
+    return error_cls(f"{action}失败(平台 {err_code(e)})：{detail}")
