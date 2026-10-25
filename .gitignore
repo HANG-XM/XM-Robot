@@ -37,6 +37,7 @@ logs/
 # IDE / 系统
 .vscode/
 .idea/
+.workbuddy/
 *.swp
 Thumbs.db
 desktop.ini
