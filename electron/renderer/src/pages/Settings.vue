@@ -5,7 +5,7 @@
  *   - 写进 config.toml → 需重启核心。load_settings() 只在核心启动时执行一次，
  *     Dispatcher / PluginManager / QQBotClient 拿到的都是启动时的 Settings 对象，
  *     所以每一个落盘字段都是「启动时冻结」的：appid / intents / command_prefix /
- *     no_prefix / superusers / db_path / log_level / watch_plugins。
+ *     no_prefix / superusers / db_path / log_level。
  *   - 不进 config.toml（Electron 本地设置：关闭行为、主题）→ 立即生效。
  */
 import { computed, onMounted, ref } from "vue";
