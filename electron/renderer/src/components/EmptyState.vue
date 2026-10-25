@@ -12,17 +12,8 @@ defineProps({
 <template>
   <div class="empty-state">
     <svg viewBox="0 0 64 64" aria-hidden="true">
-      <circle cx="32" cy="32" r="24" fill="none" stroke="var(--brand)" stroke-width="3" opacity="0.4" />
-      <circle cx="25" cy="28" r="3" fill="var(--brand)" opacity="0.5" />
-      <circle cx="39" cy="28" r="3" fill="var(--brand)" opacity="0.5" />
-      <path
-        d="M25 38q7 5 14 0"
-        fill="none"
-        stroke="var(--brand)"
-        stroke-width="3"
-        stroke-linecap="round"
-        opacity="0.5"
-      />
+      <rect x="10" y="14" width="44" height="30" rx="10" fill="none" stroke="var(--brand)" stroke-width="3" opacity="0.35" />
+      <path d="M24 44v9l10-9" fill="none" stroke="var(--brand)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" opacity="0.35" />
     </svg>
     <p class="text">{{ text }}</p>
     <p v-if="sub" class="sub">{{ sub }}</p>

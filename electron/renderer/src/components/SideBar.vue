@@ -66,7 +66,7 @@ const selected = computed({
 .logo {
   width: 30px;
   height: 30px;
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--brand);
   color: #fff;
   font-size: 15px;
@@ -75,26 +75,17 @@ const selected = computed({
   align-items: center;
   justify-content: center;
   flex: none;
-  box-shadow: var(--shadow-brand);
 }
 .name {
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 600;
   letter-spacing: 0.3px;
 }
 
-/* 导航项微交互：hover 轻微右移（§六-1） */
+/* 选中项左侧 3px 圆头指示条 */
 .sidebar :deep(.n-menu-item-content) {
   position: relative;
-  transition:
-    transform 0.2s var(--ease-out),
-    background-color 0.2s var(--ease-out),
-    color 0.2s var(--ease-out);
 }
-.sidebar :deep(.n-menu-item-content:hover) {
-  transform: translateX(2px);
-}
-/* 选中项左侧 3px 圆头指示条 */
 .sidebar :deep(.n-menu-item-content--selected::before) {
   content: "";
   position: absolute;
@@ -102,7 +93,7 @@ const selected = computed({
   top: 50%;
   transform: translateY(-50%);
   width: 3px;
-  height: 18px;
+  height: 16px;
   border-radius: 999px;
   background: var(--brand);
 }
@@ -129,13 +120,4 @@ const selected = computed({
 }
 .status.on { color: var(--success); background: var(--success-soft); }
 .status.off { color: var(--muted); }
-
-/* 在线状态呼吸点：缓慢 pulse，纯 CSS（§六-1） */
-.status.on .dot {
-  animation: dot-pulse 1.5s ease-in-out infinite;
-}
-@keyframes dot-pulse {
-  0%, 100% { opacity: 0.6; }
-  50% { opacity: 1; }
-}
 </style>

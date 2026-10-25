@@ -27,18 +27,18 @@ defineProps({
   align-items: flex-end;
   justify-content: space-between;
   gap: 16px;
-  margin-bottom: 16px;
+  margin-bottom: 12px;
 }
 .title {
   margin: 0;
-  font-size: 19px;
+  font-size: 16px;
   font-weight: 600;
-  line-height: 1.3;
+  line-height: 1.35;
   color: var(--text-1);
 }
 .subtitle {
-  margin: 3px 0 0;
-  font-size: 12.5px;
+  margin: 2px 0 0;
+  font-size: 12px;
   color: var(--muted);
 }
 .actions {
@@ -46,6 +46,6 @@ defineProps({
   align-items: center;
   gap: 8px;
   flex: none;
-  padding-bottom: 2px;
+  padding-bottom: 1px;
 }
 </style>

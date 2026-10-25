@@ -43,18 +43,18 @@ function onContextMenu(e) {
 <style scoped>
 .bubble-row { display: flex; margin: 10px 0; }
 .bubble-row.out { justify-content: flex-end; }
-/* 14px 圆角 + 四角不等大：发出者左下 4px、接收者右下 4px（§六-3） */
+/* 12px 圆角 + 收尾角不等大：发出者左下 4px、接收者右下 4px（聊天软件惯例） */
 .bubble {
   max-width: 70%;
-  padding: 9px 14px;
-  border-radius: 14px;
+  padding: 8px 12px;
+  border-radius: 12px;
   border-bottom-right-radius: 4px;
   background: var(--bubble-in);
 }
 .bubble.out {
   background: var(--bubble-out);
   border-bottom-left-radius: 4px;
-  border-bottom-right-radius: 14px;
+  border-bottom-right-radius: 12px;
 }
 .meta {
   font-size: 12px;

@@ -16,25 +16,17 @@ defineProps({
 </template>
 
 <style scoped>
-/* 大数字卡片（§六-2）：标签小、数值大；hover 上浮 2px + 阴影升一档 */
-.stat-card {
-  transition:
-    transform 0.2s var(--ease-out),
-    box-shadow 0.2s var(--ease-out);
-}
-.stat-card:hover {
-  transform: translateY(-2px);
-  box-shadow: var(--shadow-3);
-}
+/* 状态卡：静态展示，不做悬浮动效；数值突出但克制 */
 .title {
   font-size: 12px;
   color: var(--muted);
 }
 .value {
-  font-size: 26px;
+  font-size: 22px;
   font-weight: 600;
-  margin-top: 4px;
-  line-height: 1.2;
+  margin-top: 2px;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
 }
 .value.success { color: var(--success); }
 .value.warning { color: var(--warning); }
