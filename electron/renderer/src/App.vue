@@ -79,7 +79,7 @@ async function boot() {
     // 核心暂不可达或无历史：跳过回填
   }
   eventsConn = connectWs("/ws/events", (msg) => {
-    if (msg.type === "message.received") messagesStore.addFromWs(msg.data);
+    if (msg.type === "message.received" || msg.type === "message.sent") messagesStore.addFromWs(msg.data);
     if (msg.type === "notify") window.qqbot.sendNotify(msg.data);
   });
   logsConn = connectWs("/ws/logs", (msg) => {
@@ -111,22 +111,50 @@ onMounted(boot);
           <n-layout-sider :width="228" :native-scrollbar="false">
             <SideBar v-model:page="currentPage" />
           </n-layout-sider>
-          <n-layout-content content-style="padding: 22px 26px 32px" :native-scrollbar="false">
-            <n-alert v-if="coreError" type="error" title="核心未就绪" style="margin-bottom: 16px">
-              {{ coreError }}。请检查托盘图标状态，或到「关于」页打开数据目录查看 core 日志。
-              <template #action>
-                <n-button size="small" @click="boot">重试</n-button>
-              </template>
-            </n-alert>
-            <component
-              :is="pages[currentPage]"
-              :theme-mode="themeMode"
-              @set-theme="setTheme"
-              @setup-done="currentPage = 'dashboard'"
-            />
+          <n-layout-content content-style="padding: 20px 24px 32px" :native-scrollbar="false">
+            <div class="page-shell">
+              <n-alert v-if="coreError" type="error" title="核心未就绪" style="margin-bottom: 16px">
+                {{ coreError }}。请检查托盘图标状态，或到「关于」页打开数据目录查看 core 日志。
+                <template #action>
+                  <n-button size="small" @click="boot">重试</n-button>
+                </template>
+              </n-alert>
+              <component
+                :is="pages[currentPage]"
+                :theme-mode="themeMode"
+                @set-theme="setTheme"
+                @setup-done="currentPage = 'dashboard'"
+              />
+            </div>
           </n-layout-content>
         </n-layout>
       </n-dialog-provider>
     </n-message-provider>
   </n-config-provider>
 </template>
+
+<!-- 全局样式（非 scoped）：内容区骨架 + 按钮微交互，作用于整个应用 -->
+<style>
+/* 内容区统一骨架：最大宽度居中，小窗口自适应收缩（≥1024px 完整布局） */
+.page-shell {
+  max-width: 1320px;
+  height: 100%;
+  margin: 0 auto;
+}
+
+/* 按钮微交互：hover 轻浮 1px、active 回落，主按钮带主色柔光（§六-4） */
+.n-button {
+  transition:
+    transform 0.18s var(--ease-out, ease-out),
+    box-shadow 0.18s var(--ease-out, ease-out);
+}
+.n-button:not(.n-button--disabled):hover {
+  transform: translateY(-1px);
+}
+.n-button:not(.n-button--disabled):active {
+  transform: translateY(0);
+}
+.n-button.n-button--primary-type:not(.n-button--disabled):hover {
+  box-shadow: var(--shadow-brand);
+}
+</style>

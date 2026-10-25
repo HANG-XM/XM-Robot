@@ -20,6 +20,21 @@ import { inTimeRange, msgTimeToMs } from "../timeRange";
  */
 const MAX_MESSAGES = 1000;
 
+/**
+ * 自增 uid：每条消息进入 store 时盖上，作为气泡 v-for 的 key。
+ *
+ * 为什么不能直接用 msg_id 当 key：被动回复复用触发消息的 msg_id（平台靠
+ * msg_seq 递增区分，msg_id 不变），真实库里 34% 的行 msg_id 重复——
+ * 重复 key 会让 Vue 的 keyed diff 错配节点，新消息一到就成片搬移/重建
+ * 气泡，高峰期（40+ 条/分钟）足以把主线程搅卡（0.3.11 真机卡死根因）。
+ * uid 只在本进程生命周期内唯一即可：列表本身也随窗口重开重建。
+ */
+let uidSeq = 0;
+
+function withUid(m) {
+  return { ...m, uid: ++uidSeq };
+}
+
 export const useMessagesStore = defineStore("messages", {
   state: () => ({
     list: [],
@@ -42,7 +57,7 @@ export const useMessagesStore = defineStore("messages", {
   },
   actions: {
     add(event) {
-      this.list.push(event);
+      this.list.push(withUid(event));
       if (this.list.length > MAX_MESSAGES) {
         this.list.splice(0, this.list.length - MAX_MESSAGES);
       }
@@ -60,7 +75,7 @@ export const useMessagesStore = defineStore("messages", {
      */
     async fetchRecent(limit = 500) {
       const data = await get(`/api/messages/recent?limit=${limit}`);
-      this.list = data.messages || [];
+      this.list = (data.messages || []).map(withUid);
     },
   },
 });

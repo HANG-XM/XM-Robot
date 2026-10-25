@@ -81,11 +81,21 @@ export const lightOverrides = {
   },
   Card: {
     borderRadius: "16px",
+    paddingSmall: "16px 18px",
     paddingMedium: "18px 20px",
     paddingLarge: "22px 24px",
     titleFontSizeMedium: "15px",
     boxShadow: "0 4px 14px rgba(107, 98, 156, 0.10)",
   },
+  Input: {
+    borderRadius: "10px",
+    boxShadowFocus: "0 0 0 2px rgba(139, 127, 212, 0.25)",
+  },
+  InternalSelection: {
+    boxShadowFocus: "0 0 0 2px rgba(139, 127, 212, 0.25)",
+  },
+  DataTable: { borderRadius: "12px" },
+  Dialog: { borderRadius: "16px" },
   Layout: {
     color: "#faf9fd",
     siderColor: "#ffffff",
@@ -143,11 +153,21 @@ export const darkOverrides = {
   },
   Card: {
     borderRadius: "16px",
+    paddingSmall: "16px 18px",
     paddingMedium: "18px 20px",
     paddingLarge: "22px 24px",
     titleFontSizeMedium: "15px",
     boxShadow: "0 4px 14px rgba(0, 0, 0, 0.34)",
   },
+  Input: {
+    borderRadius: "10px",
+    boxShadowFocus: "0 0 0 2px rgba(168, 158, 232, 0.30)",
+  },
+  InternalSelection: {
+    boxShadowFocus: "0 0 0 2px rgba(168, 158, 232, 0.30)",
+  },
+  DataTable: { borderRadius: "12px" },
+  Dialog: { borderRadius: "16px" },
   Layout: {
     color: "#1c1a26",
     siderColor: "#231f2e",
@@ -197,9 +217,23 @@ export function cssVarsFor(isDark) {
     "--warning": s.warning,
     "--error": s.error,
     "--success-soft": isDark ? "rgba(79, 208, 138, 0.14)" : "rgba(31, 158, 99, 0.10)",
+    "--error-soft": isDark ? "rgba(240, 120, 140, 0.10)" : "rgba(207, 74, 99, 0.07)",
     "--muted": "#8a839c",
     "--muted-2": isDark ? "#7d7691" : "#9c95ad",
+    "--text-1": isDark ? "#f2f0f7" : "#2f2b3d",
+    "--text-2": isDark ? "#cfcadb" : "#4a4459",
+    "--surface": isDark ? "#26232f" : "#ffffff",
     "--surface-soft": isDark ? "rgba(255, 255, 255, 0.06)" : "rgba(107, 98, 156, 0.05)",
+    // 阴影/动效 token：与 themeOverrides.common.boxShadow1~3 同值，供 scoped 样式使用
+    "--shadow-1": isDark ? "0 1px 3px rgba(0, 0, 0, 0.28)" : "0 1px 3px rgba(107, 98, 156, 0.06)",
+    "--shadow-2": isDark ? "0 4px 14px rgba(0, 0, 0, 0.34)" : "0 4px 14px rgba(107, 98, 156, 0.10)",
+    "--shadow-3": isDark ? "0 8px 28px rgba(0, 0, 0, 0.42)" : "0 8px 28px rgba(107, 98, 156, 0.14)",
+    "--shadow-brand": isDark ? "0 4px 12px rgba(168, 158, 232, 0.25)" : "0 4px 12px rgba(139, 127, 212, 0.35)",
+    "--focus-ring": isDark ? "0 0 0 2px rgba(168, 158, 232, 0.30)" : "0 0 0 2px rgba(139, 127, 212, 0.25)",
+    "--ease-out": "cubic-bezier(0.16, 1, 0.3, 1)",
+    // 消息气泡底色：主色的两档透明度变体（发出更浓、收到更淡）
+    "--bubble-out": isDark ? "rgba(168, 158, 232, 0.22)" : "rgba(139, 127, 212, 0.16)",
+    "--bubble-in": isDark ? "rgba(168, 158, 232, 0.10)" : "rgba(139, 127, 212, 0.07)",
   };
 }
 

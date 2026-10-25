@@ -1,5 +1,6 @@
 <script setup>
 import { computed, nextTick, ref, watch } from "vue";
+import EmptyState from "./EmptyState.vue";
 
 const props = defineProps({
   logs: { type: Array, default: () => [] },
@@ -73,7 +74,7 @@ function colorOf(level) {
       <span class="name">[{{ l.name }}]</span>
       <span>{{ l.message }}</span>
     </div>
-    <div v-if="!shown.length" class="empty">暂无日志</div>
+    <empty-state v-if="!shown.length" text="暂无日志" sub="核心启动后，运行日志会出现在这里" />
   </div>
 </template>
 
@@ -83,7 +84,7 @@ function colorOf(level) {
   overflow: auto;
   font-family: Consolas, "Courier New", monospace;
   font-size: 12px;
-  padding: 8px;
+  padding: 10px 12px;
 }
 .line { white-space: pre-wrap; word-break: break-all; line-height: 1.6; }
 .time { opacity: 0.6; margin-right: 8px; }

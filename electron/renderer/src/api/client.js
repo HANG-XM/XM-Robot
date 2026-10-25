@@ -115,3 +115,7 @@ export async function post(url, data, config) {
 export async function put(url, data, config) {
   return (await (await ensure()).put(url, data, config)).data;
 }
+
+export async function del(url, config) {
+  return (await (await ensure()).delete(url, config)).data;
+}

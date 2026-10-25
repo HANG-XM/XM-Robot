@@ -21,5 +21,5 @@ const status = computed(() => (percent.value >= 90 ? "error" : percent.value >= 
 </template>
 
 <style scoped>
-.label { font-size: 13px; margin-bottom: 6px; opacity: 0.8; }
+.label { font-size: 13px; margin-bottom: 8px; color: var(--text-2); }
 </style>
