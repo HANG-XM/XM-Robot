@@ -8,6 +8,7 @@ import asyncio
 from qqbot.app import QQBotApp
 from qqbot.config import load_settings
 from qqbot.framework.active_service import ActiveMessageService
+from qqbot.framework.blacklist import Blacklist
 from qqbot.framework.bus import EventBus
 from qqbot.framework.dispatcher import Dispatcher
 from qqbot.framework.group_admin import GroupAdminService
@@ -35,18 +36,20 @@ def main() -> None:
     # 框架组件初始化（QQ 客户端需在事件循环内创建，见 app.py）
     bus = EventBus()
     reply_manager = ReplyManager()
-    sender = MessageSender(api=None, reply_manager=reply_manager)
+    sender = MessageSender(api=None, reply_manager=reply_manager, bus=bus)
     active_service = ActiveMessageService(api=None, storage=storage_db)
     rich_media = RichMediaService(api=None)
     group_admin = GroupAdminService(api=None)
     recall = MessageRecallService(api=None)
     interaction = InteractionService(api=None)
     plugin_manager = PluginManager(plugins_dir=settings.plugins_dir, watch_plugins=settings.watch_plugins)
+    blacklist = Blacklist(storage_db)
     dispatcher = Dispatcher(
         bus=bus,
         reply_manager=reply_manager,
         plugin_manager=plugin_manager,
         settings=settings,
+        blacklist=blacklist,
     )
 
     try:
@@ -62,6 +65,7 @@ def main() -> None:
             group_admin=group_admin,
             recall=recall,
             interaction=interaction,
+            blacklist=blacklist,
         )
         asyncio.run(app.run())
     except KeyboardInterrupt:

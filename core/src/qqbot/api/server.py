@@ -19,6 +19,7 @@ from qqbot import __version__
 from qqbot.api import (
     auth,
     routes_about,
+    routes_blacklist,
     routes_config,
     routes_messages,
     routes_plugins,
@@ -32,7 +33,7 @@ from qqbot.logging import get_logger, log_snapshot
 log = get_logger("api")
 
 # WebSocket 推送订阅的主题
-WS_TOPICS = ("message.received", "status.changed", "notify")
+WS_TOPICS = ("message.received", "message.sent", "status.changed", "notify")
 
 # 无效 token 的自定义关闭码
 _WS_UNAUTHORIZED_CODE = 4401
@@ -85,6 +86,7 @@ def create_app(
     status_provider=None,
     bot_status_provider=None,
     config_load_failed: bool = False,
+    blacklist=None,
 ) -> FastAPI:
     """创建 FastAPI 应用：全量 Bearer Token 鉴权 + 本地 CORS + WebSocket 推送。
 
@@ -122,6 +124,7 @@ def create_app(
     app.state.status_provider = status_provider
     app.state.bot_status_provider = bot_status_provider
     app.state.config_load_failed = config_load_failed
+    app.state.blacklist = blacklist
 
     # 消息量统计（仪表盘数据源）
     stats = routes_status.StatsRecorder()
@@ -135,6 +138,7 @@ def create_app(
     app.include_router(routes_status.router)
     app.include_router(routes_config.router)
     app.include_router(routes_plugins.router)
+    app.include_router(routes_blacklist.router)
     app.include_router(routes_about.router)
     app.include_router(routes_storage.router)
     app.include_router(routes_messages.router)

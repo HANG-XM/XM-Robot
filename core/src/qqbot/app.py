@@ -3,6 +3,7 @@
 import asyncio
 import json
 from contextlib import suppress
+from typing import Any
 
 import uvicorn
 from botpy.flags import Intents
@@ -65,6 +66,7 @@ class QQBotApp:
         group_admin: GroupAdminService | None = None,
         recall: MessageRecallService | None = None,
         interaction: InteractionService | None = None,
+        blacklist: Any = None,
     ) -> None:
         self.settings = settings
         self.bus = bus
@@ -77,6 +79,7 @@ class QQBotApp:
         self.group_admin = group_admin
         self.recall = recall
         self.interaction = interaction
+        self.blacklist = blacklist
         # 反注框架门面：dispatcher 构造 PluginContext 时使用，插件经 ctx.framework 触达能力
         self.dispatcher.framework = self
         if self.plugin_manager is not None:
@@ -103,6 +106,7 @@ class QQBotApp:
             status_provider=self._bot_online,
             bot_status_provider=self._get_bot_status,
             config_load_failed=self.settings.config_load_failed,
+            blacklist=self.blacklist,
         )
         init_db(self.settings.db_path)
         self.reply_manager.start()
