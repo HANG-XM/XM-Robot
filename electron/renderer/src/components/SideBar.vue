@@ -150,11 +150,15 @@ const selected = computed({
   position: relative;
 }
 
-/* 高亮切换不做渐变：naive-ui 默认给菜单项底色加了 0.3s 过渡，
-   换页时旧选中项的高亮会「慢慢淡出」，看起来就是点过的按钮闪了一下 */
+/* 高亮切换不做渐变：naive-ui 把选中药丸画在 ::before 伪元素上
+   （menu/src/styles/index.cssr.mjs:81-92），并给它单独挂了
+   transition: background-color .3s —— 容器/文字/图标上的
+   transition:none 管不到伪元素，必须单独禁掉。
+   否则换页时旧选中项的药丸会花 0.3s 淡出，看起来像闪了一下 */
 .sidebar :deep(.n-menu-item-content),
 .sidebar :deep(.n-menu-item-content-header),
-.sidebar :deep(.n-menu-item-content-icon) {
+.sidebar :deep(.n-menu-item-content-icon),
+.sidebar :deep(.n-menu-item-content::before) {
   transition: none;
 }
 .sidebar :deep(.n-menu-item-content--selected::before) {
