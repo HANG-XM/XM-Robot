@@ -1,6 +1,8 @@
 <script setup>
 import { computed } from "vue";
-import { NAlert, NGrid, NGridItem, NCard } from "naive-ui";
+import { NAlert, NCard } from "naive-ui";
+import EmptyState from "../components/EmptyState.vue";
+import PageHeader from "../components/PageHeader.vue";
 import StatusCard from "../components/StatusCard.vue";
 import QuotaBar from "../components/QuotaBar.vue";
 import { useBotStore } from "../stores/bot";
@@ -31,16 +33,18 @@ const botStatusType = computed(() => (bot.stats.bot_online ? "success" : "error"
 
 <template>
   <div class="dashboard">
+    <page-header title="仪表盘" subtitle="机器人运行状态一览" />
+
     <n-alert v-if="bot.stats.config_load_failed" type="error" title="配置文件损坏" style="margin-bottom: 16px">
       配置文件损坏，请通过 设置 → 配置管理 → 导入配置 修复
     </n-alert>
 
-    <n-grid :cols="4" :x-gap="16" :y-gap="16">
-      <n-grid-item><status-card title="Bot 状态" :value="botStatus" :type="botStatusType" /></n-grid-item>
-      <n-grid-item><status-card title="最近一分钟消息" :value="bot.stats.last_minute_messages" /></n-grid-item>
-      <n-grid-item><status-card title="今日主动消息" :value="bot.stats.today_active_messages" /></n-grid-item>
-      <n-grid-item><status-card title="插件数" :value="bot.stats.plugin_count" /></n-grid-item>
-    </n-grid>
+    <div class="stat-grid">
+      <status-card title="Bot 状态" :value="botStatus" :type="botStatusType" />
+      <status-card title="最近一分钟消息" :value="bot.stats.last_minute_messages" />
+      <status-card title="今日主动消息" :value="bot.stats.today_active_messages" />
+      <status-card title="插件数" :value="bot.stats.plugin_count" />
+    </div>
 
     <n-card title="最近 1 小时消息量" size="small" class="chart-card">
       <svg v-if="chartData" viewBox="0 0 600 120" preserveAspectRatio="none" class="chart">
@@ -60,7 +64,7 @@ const botStatusType = computed(() => (bot.stats.bot_online ? "success" : "error"
           stroke-linejoin="round"
         />
       </svg>
-      <div v-else class="empty">暂无消息数据</div>
+      <empty-state v-else text="暂无消息数据" sub="机器人收到消息后，这里会出现曲线" />
     </n-card>
 
     <n-card size="small" class="quota-card">
@@ -70,6 +74,12 @@ const botStatusType = computed(() => (bot.stats.bot_online ? "success" : "error"
 </template>
 
 <style scoped>
+/* 大数字卡片行：自适应网格，窗口缩放自动换行（§5.2） */
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 12px;
+}
 .chart-card {
   margin-top: 16px;
 }
@@ -77,12 +87,6 @@ const botStatusType = computed(() => (bot.stats.bot_online ? "success" : "error"
   width: 100%;
   height: 120px;
   display: block;
-}
-.empty {
-  opacity: 0.45;
-  padding: 28px;
-  text-align: center;
-  font-size: 13px;
 }
 .quota-card {
   margin-top: 16px;

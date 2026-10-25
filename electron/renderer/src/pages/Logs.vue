@@ -1,6 +1,7 @@
 <script setup>
 import { NButton, NCard, NDatePicker, NInput, NRadioButton, NRadioGroup, NSelect, NSpace, useMessage } from "naive-ui";
 import LogView from "../components/LogView.vue";
+import PageHeader from "../components/PageHeader.vue";
 import { useLogsStore } from "../stores/logs";
 
 const store = useLogsStore();
@@ -28,7 +29,13 @@ function exportLogs() {
 
 <template>
   <div class="page">
-    <n-space style="margin-bottom: 12px">
+    <page-header title="日志" subtitle="核心运行日志，支持过滤与导出">
+      <template #actions>
+        <n-button size="small" @click="exportLogs">导出</n-button>
+      </template>
+    </page-header>
+
+    <n-space class="toolbar" :size="8">
       <n-select v-model:value="store.levelFilter" :options="levelOptions" size="small" style="width: 120px" />
       <n-input v-model:value="store.keyword" size="small" placeholder="关键字过滤" style="width: 240px" />
       <n-radio-group v-model:value="store.order" size="small">
@@ -44,7 +51,6 @@ function exportLogs() {
         start-placeholder="开始时间"
         end-placeholder="结束时间"
       />
-      <n-button size="small" @click="exportLogs">导出</n-button>
     </n-space>
     <n-card size="small" style="flex: 1; overflow: hidden" content-style="height: 100%; padding: 0">
       <!-- LogView 自己按 order 反转（它同时用 order 判断「哪端是最新」）。
@@ -56,4 +62,5 @@ function exportLogs() {
 
 <style scoped>
 .page { display: flex; flex-direction: column; height: 100%; }
+.toolbar { margin-bottom: 12px; flex: none; }
 </style>

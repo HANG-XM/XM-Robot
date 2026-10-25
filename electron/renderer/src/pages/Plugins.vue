@@ -1,6 +1,8 @@
 <script setup>
 import { h, onMounted, ref } from "vue";
-import { NAlert, NButton, NDataTable, NModal, NInput, NSpace, NTag, useMessage } from "naive-ui";
+import { NAlert, NButton, NCard, NDataTable, NModal, NInput, NSpace, NTag, useMessage } from "naive-ui";
+import EmptyState from "../components/EmptyState.vue";
+import PageHeader from "../components/PageHeader.vue";
 import { usePluginsStore } from "../stores/plugins";
 
 const store = usePluginsStore();
@@ -115,7 +117,15 @@ onMounted(() => store.fetchAll());
 
 <template>
   <div>
-    <n-data-table :columns="columns" :data="store.list" :loading="store.loading" size="small" />
+    <page-header title="插件管理" subtitle="已加载的插件，可启用 / 禁用 / 重载 / 配置" />
+
+    <n-card size="small" :content-style="{ padding: '8px' }">
+      <n-data-table :columns="columns" :data="store.list" :loading="store.loading" size="small">
+        <template #empty>
+          <empty-state text="还没有加载任何插件" sub="把插件放进插件目录后，核心会自动加载" />
+        </template>
+      </n-data-table>
+    </n-card>
 
     <n-modal v-model:show="showConfig" preset="card" :title="`插件配置：${configTarget}`" style="width: 560px">
       <n-alert type="info" :bordered="false" style="margin-bottom: 12px">

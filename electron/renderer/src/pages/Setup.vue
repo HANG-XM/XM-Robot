@@ -7,6 +7,7 @@ import { reactive, ref } from "vue";
 import {
   NAlert, NButton, NCard, NForm, NFormItem, NInput, NSpace, NSwitch, NText, useMessage,
 } from "naive-ui";
+import PageHeader from "../components/PageHeader.vue";
 import { post, put } from "../api/client";
 
 const emit = defineEmits(["setup-done"]);
@@ -81,7 +82,9 @@ async function saveAndEnter() {
 </script>
 
 <template>
-  <n-card title="首次运行引导" style="max-width: 520px; margin: 40px auto">
+  <div class="setup">
+    <page-header title="首次运行引导" subtitle="三步接入：填写凭证 → 测试连接 → 保存进入" />
+    <n-card style="max-width: 520px; margin: 24px auto 0">
     <n-space vertical size="large">
       <n-text depth="3">
         尚未检测到配置。请填写 QQ 开放平台凭证，先测试连接，通过后即可保存并进入主界面。
@@ -131,4 +134,11 @@ async function saveAndEnter() {
       </n-space>
     </n-space>
   </n-card>
+  </div>
 </template>
+
+<style scoped>
+.setup {
+  max-width: 720px;
+}
+</style>

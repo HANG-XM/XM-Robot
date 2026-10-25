@@ -1,7 +1,11 @@
 <script setup>
-import { computed, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { NCard, NDataTable, NDatePicker, NRadioButton, NRadioGroup, NSpace } from "naive-ui";
+import CtxMenu from "../components/CtxMenu.vue";
+import EmptyState from "../components/EmptyState.vue";
 import MessageBubble from "../components/MessageBubble.vue";
+import PageHeader from "../components/PageHeader.vue";
+import { closeCtxMenu } from "../components/ctxMenu";
 import { useMessagesStore } from "../stores/messages";
 
 const store = useMessagesStore();
@@ -30,6 +34,12 @@ const columns = [
     width: 70,
     render: (row) => (row.message_scene === "c2c" ? "单聊" : "群聊"),
   },
+  {
+    title: "方向",
+    key: "direction",
+    width: 60,
+    render: (row) => (row.direction === "out" ? "发出" : "收到"),
+  },
   { title: "用户", key: "user_openid", width: 140, ellipsis: true },
   { title: "内容", key: "content" },
 ];
@@ -48,12 +58,23 @@ onMounted(() => {
   if (store.list.length === 0) {
     store.fetchRecent().catch(() => {});
   }
+  // 「点空白 / 失焦收右键菜单」：页面级唯一一个监听（0.3.12 前是每气泡两个，
+  // 1000 条气泡 = 2000 个全局监听，每次点击全部空跑）。捕获阶段保证先于页面
+  // 内其他 click 行为。菜单本体由 <ctx-menu> 渲染一份（teleport 到 body）。
+  window.addEventListener("click", closeCtxMenu, true);
+  window.addEventListener("blur", closeCtxMenu, true);
+});
+onBeforeUnmount(() => {
+  window.removeEventListener("click", closeCtxMenu, true);
+  window.removeEventListener("blur", closeCtxMenu, true);
 });
 </script>
 
 <template>
   <div class="page">
-    <n-space style="margin-bottom: 12px">
+    <page-header title="消息流" subtitle="实时收发的消息记录" />
+
+    <n-space class="toolbar" :size="8">
       <n-radio-group v-model:value="view" size="small">
         <n-radio-button value="bubble">气泡视图</n-radio-button>
         <n-radio-button value="table">表格视图</n-radio-button>
@@ -78,14 +99,18 @@ onMounted(() => {
       />
     </n-space>
 
-    <n-card v-if="view === 'bubble'" size="small" style="flex: 1; overflow: auto">
-      <message-bubble
-        v-for="(m, i) in store.displayed"
-        :key="m.msg_id ? `id-${m.msg_id}` : `i-${i}`"
-        :msg="m"
-      />
-      <div v-if="!store.displayed.length" style="opacity: 0.5; text-align: center; padding: 24px">
-        当前条件下没有消息（只筛选已加载的最近 {{ store.list.length }} 条，更早的记录请到「关于 → 数据目录」查看）
+    <n-card v-if="view === 'bubble'" size="small" class="bubble-card" style="flex: 1; overflow: auto">
+      <div class="stream">
+        <message-bubble
+          v-for="m in store.displayed"
+          :key="m.uid"
+          :msg="m"
+        />
+        <empty-state
+          v-if="!store.displayed.length"
+          text="还没有消息，去 QQ 群里说句话试试"
+          :sub="`当前只展示已加载的最近 ${store.list.length} 条，更早的记录请到「关于 → 数据目录」查看`"
+        />
       </div>
     </n-card>
     <n-data-table
@@ -96,9 +121,14 @@ onMounted(() => {
       size="small"
       :pagination="{ pageSize: 20 }"
     />
+    <!-- 右键菜单本体：全页只渲染这一份，开/关由共享状态驱动 -->
+    <ctx-menu />
   </div>
 </template>
 
 <style scoped>
 .page { display: flex; flex-direction: column; height: 100%; }
+.toolbar { margin-bottom: 12px; flex: none; }
+/* 气泡流：内容最大 720px 居中，超宽屏不满铺（§5.4） */
+.stream { max-width: 720px; margin: 0 auto; }
 </style>

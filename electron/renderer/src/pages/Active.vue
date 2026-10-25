@@ -1,6 +1,7 @@
 <script setup>
 import { onMounted, ref } from "vue";
-import { NButton, NCard, NForm, NFormItem, NInput, NRadioButton, NRadioGroup, NDivider, useMessage } from "naive-ui";
+import { NButton, NCard, NForm, NFormItem, NInput, NRadioButton, NRadioGroup, useMessage } from "naive-ui";
+import PageHeader from "../components/PageHeader.vue";
 import QuotaBar from "../components/QuotaBar.vue";
 import { get, post } from "../api/client";
 
@@ -67,7 +68,9 @@ onMounted(refreshQuota);
 </script>
 
 <template>
-  <div style="max-width: 640px">
+  <div class="active">
+    <page-header title="主动消息" subtitle="主动发送消息与互动召回" />
+
     <n-card title="发送主动消息" size="small">
       <n-form label-placement="left" label-width="90">
         <n-form-item label="目标类型">
@@ -86,7 +89,7 @@ onMounted(refreshQuota);
       </n-form>
     </n-card>
 
-    <n-card title="互动召回（wakeup）" size="small" style="margin-top: 12px">
+    <n-card title="互动召回（wakeup）" size="small" class="section-gap">
       <n-form label-placement="left" label-width="90">
         <n-form-item label="user_openid"><n-input v-model:value="wakeupOpenid" /></n-form-item>
         <n-form-item label="内容"><n-input v-model:value="wakeupContent" type="textarea" :rows="2" /></n-form-item>
@@ -96,8 +99,17 @@ onMounted(refreshQuota);
       </n-form>
     </n-card>
 
-    <n-card size="small" style="margin-top: 12px">
+    <n-card size="small" class="section-gap">
       <quota-bar :used="totalUsed" :limit="quota.limit" />
     </n-card>
   </div>
 </template>
+
+<style scoped>
+.active {
+  max-width: 640px;
+}
+.section-gap {
+  margin-top: 16px;
+}
+</style>

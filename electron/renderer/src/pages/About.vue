@@ -4,7 +4,8 @@
  * 数据来自核心 GET /api/about。
  */
 import { computed, onMounted, ref } from "vue";
-import { NButton, NDescriptions, NDescriptionsItem, NSpace, NTooltip, useMessage } from "naive-ui";
+import { NButton, NDescriptions, NDescriptionsItem, NTooltip, useMessage } from "naive-ui";
+import PageHeader from "../components/PageHeader.vue";
 import { get } from "../api/client";
 
 const message = useMessage();
@@ -46,8 +47,19 @@ onMounted(load);
 </script>
 
 <template>
-  <div style="max-width: 560px">
-    <h1 style="font-size: 32px; margin: 8px 0 24px">小梦框架</h1>
+  <div class="about">
+    <page-header title="关于" subtitle="版本信息与项目链接">
+      <template #actions>
+        <n-button size="small" @click="openUserData">打开数据目录</n-button>
+        <n-tooltip :disabled="!!about?.repo_url" placement="top">
+          <template #trigger>
+            <n-button size="small" :disabled="!about?.repo_url" @click="openRepo">项目主页</n-button>
+          </template>
+          暂未配置仓库地址
+        </n-tooltip>
+        <n-button size="small" @click="checkUpdate">检查更新</n-button>
+      </template>
+    </page-header>
 
     <n-descriptions v-if="about" label-placement="left" :column="1" bordered size="small">
       <n-descriptions-item label="框架版本">{{ about.framework_version }}</n-descriptions-item>
@@ -57,16 +69,11 @@ onMounted(load);
       <n-descriptions-item label="当前 Bot">{{ about.sdk_bot_name || "未连接" }}</n-descriptions-item>
       <n-descriptions-item label="运行时长">{{ uptimeText }}</n-descriptions-item>
     </n-descriptions>
-
-    <n-space style="margin-top: 24px">
-      <n-button @click="openUserData">打开数据目录</n-button>
-      <n-tooltip :disabled="!!about?.repo_url" placement="top">
-        <template #trigger>
-          <n-button :disabled="!about?.repo_url" @click="openRepo">项目主页</n-button>
-        </template>
-        暂未配置仓库地址
-      </n-tooltip>
-      <n-button @click="checkUpdate">检查更新</n-button>
-    </n-space>
   </div>
 </template>
+
+<style scoped>
+.about {
+  max-width: 640px;
+}
+</style>

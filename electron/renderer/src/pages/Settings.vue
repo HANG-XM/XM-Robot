@@ -8,12 +8,14 @@
  *     no_prefix / superusers / db_path / log_level / watch_plugins。
  *   - 不进 config.toml（Electron 本地设置：关闭行为、主题）→ 立即生效。
  */
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import {
-  NAlert, NButton, NCard, NForm, NFormItem, NInput, NModal, NSelect, NSpace, NSwitch, NTag, NText,
+  NAlert, NButton, NCard, NForm, NFormItem, NInput, NModal, NRadioButton, NRadioGroup, NSelect,
+  NSpace, NSwitch, NTag, NText,
   useDialog, useMessage,
 } from "naive-ui";
-import { get, post, put } from "../api/client";
+import { del, get, post, put } from "../api/client";
+import PageHeader from "../components/PageHeader.vue";
 
 const props = defineProps({
   themeMode: { type: String, default: "auto" },
@@ -41,6 +43,72 @@ const form = ref({
 });
 
 const candidateOpenids = ref([]);
+
+// ---------- 群聊响应方式选择条（界面层三选一，落盘仍是两个布尔，config.toml 零迁移） ----------
+// 读：group_all 开 → 「all」；group_at 开 → 「at」；都关 → 「off」。
+//     老配置「两个都开」显示为「all」——行为等价（group_all 已覆盖 @ 的场景），无信息丢失。
+// 写：off → 两个都 false；at → 仅 group_at；all → 仅 group_all（group_at 被覆盖无妨）。
+const groupMode = computed({
+  get() {
+    const np = form.value.no_prefix;
+    if (np.group_all) return "all";
+    if (np.group_at) return "at";
+    return "off";
+  },
+  set(mode) {
+    form.value.no_prefix = {
+      ...form.value.no_prefix,
+      group_at: mode === "at",
+      group_all: mode === "all",
+    };
+  },
+});
+
+// ---------- 黑名单（立即生效，不走 config.toml） ----------
+const blacklistEntries = ref([]);
+const blacklistInput = ref("");
+const blacklistBusy = ref(false);
+
+async function loadBlacklist() {
+  try {
+    const data = await get("/api/blacklist");
+    blacklistEntries.value = Array.isArray(data.entries) ? data.entries : [];
+  } catch (e) {
+    message.error(`读取黑名单失败：${e.response?.data?.detail || e.message}`);
+  }
+}
+
+async function addBlacklist() {
+  const id = blacklistInput.value.trim();
+  if (!id) {
+    message.warning("请输入要拉黑的群 openid 或用户 openid");
+    return;
+  }
+  blacklistBusy.value = true;
+  try {
+    await post("/api/blacklist", { id });
+    blacklistInput.value = "";
+    await loadBlacklist();
+    message.success("已加入黑名单，其消息将被忽略（首次会提醒一次）");
+  } catch (e) {
+    message.error(`添加失败：${e.response?.data?.detail || e.message}`);
+  } finally {
+    blacklistBusy.value = false;
+  }
+}
+
+async function removeBlacklist(id) {
+  blacklistBusy.value = true;
+  try {
+    await del(`/api/blacklist/${encodeURIComponent(id)}`);
+    await loadBlacklist();
+    message.success("已移出黑名单");
+  } catch (e) {
+    message.error(`移除失败：${e.response?.data?.detail || e.message}`);
+  } finally {
+    blacklistBusy.value = false;
+  }
+}
 
 /** 从最近消息里筛出候选 openid —— 用户拿不到自己的 openid，这是唯一的可用来源。 */
 async function loadCandidateOpenids() {
@@ -89,6 +157,7 @@ onMounted(async () => {
     message.error(`读取配置失败：${e.response?.data?.detail || e.message}`);
   }
   await loadCandidateOpenids();
+  await loadBlacklist();
   closeAction.value = await window.qqbot.getCloseAction();
   // 配置文件损坏时高亮导入配置按钮，引导用户修复
   try {
@@ -224,7 +293,26 @@ async function importConfig() {
 </script>
 
 <template>
-  <n-space vertical size="large" style="max-width: 560px">
+  <div class="settings">
+    <page-header title="设置" subtitle="机器人连接、消息处理与界面偏好">
+      <template #actions>
+        <n-button
+          v-if="needRestart"
+          size="small"
+          type="warning"
+          :loading="restarting"
+          :disabled="restarting"
+          @click="restart"
+        >
+          重启核心
+        </n-button>
+        <n-button size="small" type="primary" :loading="saving" :disabled="loadFailed" @click="save">
+          {{ loadFailed ? "读取失败，已禁用保存" : "保存配置" }}
+        </n-button>
+      </template>
+    </page-header>
+
+    <n-space vertical size="large">
     <n-card size="small">
       <template #header>
         <n-space align="center" :size="8">
@@ -256,13 +344,14 @@ async function importConfig() {
           <n-form-item label="私聊直发">
             <n-switch v-model:value="form.no_prefix.private" />
           </n-form-item>
-          <n-form-item label="群内@机器人">
-            <n-switch v-model:value="form.no_prefix.group_at" />
+          <n-form-item label="群聊响应方式">
+            <n-radio-group v-model:value="groupMode" name="group-mode">
+              <n-radio-button value="off">关闭</n-radio-button>
+              <n-radio-button value="at">仅 @机器人</n-radio-button>
+              <n-radio-button value="all">全部消息</n-radio-button>
+            </n-radio-group>
           </n-form-item>
-          <n-form-item label="群内所有消息">
-            <n-switch v-model:value="form.no_prefix.group_all" />
-          </n-form-item>
-          <n-alert v-if="form.no_prefix.group_all" type="error" :bordered="false" style="margin-bottom: 8px">
+          <n-alert v-if="groupMode === 'all'" type="error" :bordered="false" style="margin-bottom: 8px">
             群里所有消息都会被拿去匹配命令名，可能误触发。建议由插件自行实现匹配规则。
           </n-alert>
         </template>
@@ -311,6 +400,51 @@ async function importConfig() {
     <n-card size="small">
       <template #header>
         <n-space align="center" :size="8">
+          <span>黑名单</span>
+          <n-tag size="small" type="success">立即生效</n-tag>
+        </n-space>
+      </template>
+      <n-space align="center" :size="8" style="margin-bottom: 8px">
+        <n-input
+          v-model:value="blacklistInput"
+          placeholder="粘贴群 openid 或用户 openid"
+          style="width: 320px"
+          :disabled="blacklistBusy"
+          @keyup.enter="addBlacklist"
+        />
+        <n-button size="small" type="primary" :loading="blacklistBusy" @click="addBlacklist">添加</n-button>
+      </n-space>
+      <n-space v-if="blacklistEntries.length" vertical :size="6">
+        <n-space v-for="id in blacklistEntries" :key="id" align="center" :size="8">
+          <n-tag size="small" type="error">{{ id }}</n-tag>
+          <n-button size="tiny" :disabled="blacklistBusy" @click="removeBlacklist(id)">移除</n-button>
+        </n-space>
+      </n-space>
+      <n-text v-else depth="3" style="font-size: 12px">黑名单为空。</n-text>
+      <n-alert type="info" :bordered="false" style="margin-top: 8px">
+        命中黑名单的群/用户发来的消息会被框架直接忽略：不写消息流、不进插件、不回复命令；
+        仅在拉黑后对方<b>第一次</b>发消息时提醒一次「已被拉黑」，之后保持沉默。
+      </n-alert>
+    </n-card>
+
+    <n-card size="small">
+      <template #header>
+        <n-space align="center" :size="8">
+          <span>插件</span>
+          <n-tag size="small" type="warning">需重启核心</n-tag>
+        </n-space>
+      </template>
+      <n-form label-placement="left" label-width="260">
+        <n-form-item label="监听插件目录变化自动重载">
+          <n-switch v-model:value="form.watch_plugins" />
+        </n-form-item>
+      </n-form>
+      <n-text depth="3">开发时开启方便调试，生产环境建议关闭</n-text>
+    </n-card>
+
+    <n-card size="small">
+      <template #header>
+        <n-space align="center" :size="8">
           <span>窗口行为</span>
           <n-tag size="small" type="success">立即生效</n-tag>
         </n-space>
@@ -320,6 +454,9 @@ async function importConfig() {
           <n-select :value="closeAction" :options="closeActionOptions" @update:value="onCloseActionChange" />
         </n-form-item>
       </n-form>
+      <n-text depth="3" style="font-size: 12px">
+        选择「最小化到托盘」后，点窗口的 × 只是隐藏窗口，核心仍在后台运行，机器人不会下线；要真正退出，请右键任务栏托盘里的小梦框架图标 →「退出」。
+      </n-text>
     </n-card>
 
     <n-card size="small">
@@ -353,22 +490,8 @@ async function importConfig() {
       </n-form>
     </n-card>
 
-    <n-card size="small">
-      <template #header>
-        <n-space align="center" :size="8">
-          <span>插件</span>
-          <n-tag size="small" type="warning">需重启核心</n-tag>
-        </n-space>
-      </template>
-      <n-form label-placement="left" label-width="260">
-        <n-form-item label="监听插件目录变化自动重载">
-          <n-switch v-model:value="form.watch_plugins" />
-        </n-form-item>
-      </n-form>
-      <n-text depth="3">开发时开启方便调试，生产环境建议关闭</n-text>
-    </n-card>
-
-    <n-card size="small">
+    <!-- 危险操作：与常规配置视觉隔离（§5.3） -->
+    <n-card size="small" class="danger-card">
       <template #header>
         <n-space align="center" :size="8">
           <span>数据清理</span>
@@ -410,16 +533,17 @@ async function importConfig() {
         </n-space>
       </template>
     </n-modal>
-
-    <n-card title="操作" size="small">
-      <n-space>
-        <n-button type="primary" :loading="saving" :disabled="loadFailed" @click="save">
-          {{ loadFailed ? "读取失败，已禁用保存" : "保存配置" }}
-        </n-button>
-        <n-button v-if="needRestart" type="warning" :loading="restarting" :disabled="restarting" @click="restart">
-          重启核心
-        </n-button>
-      </n-space>
-    </n-card>
-  </n-space>
+    </n-space>
+  </div>
 </template>
+
+<style scoped>
+/* 设置页容器：加宽到 720px，卡片间距走 n-space large（16px）（§5.3） */
+.settings {
+  max-width: 720px;
+}
+/* 危险操作卡：低透明度错误色底，不加硬边框 */
+.danger-card {
+  background: var(--error-soft);
+}
+</style>
