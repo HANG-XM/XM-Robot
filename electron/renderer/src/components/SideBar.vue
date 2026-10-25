@@ -65,7 +65,11 @@ const selected = computed({
         <span class="brand-sub">QQ 机器人框架</span>
       </div>
     </div>
-    <n-menu v-model:value="selected" :options="menuOptions" :indent="18" />
+    <!-- mousedown 阻止默认行为：点击菜单项不再触发焦点 scrollIntoView，
+         侧栏内容超高时不会出现滚动定位跳动（点击闪烁的根源） -->
+    <div class="menu-scroll" @mousedown.capture.prevent>
+      <n-menu v-model:value="selected" :options="menuOptions" :indent="18" />
+    </div>
     <div class="bottom">
       <div class="status" :class="bot.stats.bot_online ? 'on' : 'off'">
         <span class="dot" />
@@ -89,7 +93,8 @@ const selected = computed({
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 10px 18px 18px;
+  padding: 8px 18px 12px;
+  flex: none;
 }
 .logo {
   width: 30px;
@@ -119,18 +124,38 @@ const selected = computed({
   color: var(--muted);
 }
 
+/* 菜单独立滚动区：侧栏内容超高时只有菜单内部滚动，
+   品牌块与底部状态块始终固定可见 */
+.menu-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.menu-scroll::-webkit-scrollbar {
+  display: none;
+}
+
 /* 分组标题：小字间距灰 */
 .sidebar :deep(.n-menu-item-group-title) {
   font-size: 11px;
   color: var(--muted);
   letter-spacing: 0.5px;
   padding-left: 14px;
-  margin-top: 6px;
+  margin-top: 2px;
 }
 
 /* 选中项左侧 3px 圆头指示条 */
 .sidebar :deep(.n-menu-item-content) {
   position: relative;
+}
+
+/* 高亮切换不做渐变：naive-ui 默认给菜单项底色加了 0.3s 过渡，
+   换页时旧选中项的高亮会「慢慢淡出」，看起来就是点过的按钮闪了一下 */
+.sidebar :deep(.n-menu-item-content),
+.sidebar :deep(.n-menu-item-content-header),
+.sidebar :deep(.n-menu-item-content-icon) {
+  transition: none;
 }
 .sidebar :deep(.n-menu-item-content--selected::before) {
   content: "";
@@ -146,14 +171,15 @@ const selected = computed({
 
 .bottom {
   margin-top: auto;
-  padding: 14px 16px 16px;
+  padding: 10px 16px 14px;
+  flex: none;
 }
 .status {
   display: flex;
   align-items: flex-start;
   gap: 8px;
   font-size: 12.5px;
-  padding: 8px 12px;
+  padding: 7px 12px;
   border-radius: 8px;
   background: var(--surface-soft);
 }

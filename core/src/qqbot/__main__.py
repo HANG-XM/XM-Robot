@@ -42,7 +42,7 @@ def main() -> None:
     group_admin = GroupAdminService(api=None)
     recall = MessageRecallService(api=None)
     interaction = InteractionService(api=None)
-    plugin_manager = PluginManager(plugins_dir=settings.plugins_dir, watch_plugins=settings.watch_plugins)
+    plugin_manager = PluginManager(plugins_dir=settings.plugins_dir)
     blacklist = Blacklist(storage_db)
     dispatcher = Dispatcher(
         bus=bus,

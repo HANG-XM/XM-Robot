@@ -17,7 +17,6 @@ dependencies = [
     "qq-botpy-v2",
     "httpx",
     "apscheduler",
-    "watchfiles",
     "rich",
 ]
 

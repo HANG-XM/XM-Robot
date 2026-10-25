@@ -33,7 +33,6 @@ FULL_BASE = (
     "superusers = []\n"
     'db_path = "data/bot.db"\n'
     'log_level = "INFO"\n'
-    "watch_plugins = false\n"
 )
 
 
@@ -45,7 +44,7 @@ def cfg_path(tmp_path, monkeypatch):
     monkeypatch.setattr(routes_config, "CONFIG_PATH", p)
     for key in (
         "QQBOT_APPID", "QQBOT_SECRET", "QQBOT_INTENTS", "QQBOT_COMMAND_PREFIX",
-        "QQBOT_SUPERUSERS", "QQBOT_DB_PATH", "QQBOT_LOG_LEVEL", "QQBOT_WATCH_PLUGINS",
+        "QQBOT_SUPERUSERS", "QQBOT_DB_PATH", "QQBOT_LOG_LEVEL",
     ):
         monkeypatch.delenv(key, raising=False)
     return p
@@ -69,7 +68,6 @@ CHANGES = [
     ("superusers", {"superusers": [REAL_OPENID]}),
     ("db_path", {"db_path": "data/other.db"}),
     ("log_level", {"log_level": "DEBUG"}),
-    ("watch_plugins", {"watch_plugins": True}),
     ("no_prefix", {"no_prefix": {"group_all": True}}),
 ]
 
@@ -93,7 +91,6 @@ UNCHANGED = [
     ("superusers", {"superusers": []}),
     ("db_path", {"db_path": "data/bot.db"}),
     ("log_level", {"log_level": "INFO"}),
-    ("watch_plugins", {"watch_plugins": False}),
     ("no_prefix", {"no_prefix": {"private": True, "group_at": True, "group_all": False}}),
 ]
 
@@ -123,7 +120,7 @@ def test_command_prefix_change_requires_restart(cfg_path):
 def test_first_save_on_empty_file_requires_restart(cfg_path):
     """首启（尚无 config.toml）保存凭据 → 必须提示重启。"""
     res = put(appid="1", secret="s", intents=True, command_prefix="/",
-              watch_plugins=False, superusers=[])
+              superusers=[])
     assert res["need_restart"] is True
 
 
@@ -135,7 +132,6 @@ def test_settings_page_resave_no_restart(cfg_path):
         intents=True,
         command_prefix="/",
         no_prefix={"private": True, "group_at": True, "group_all": False},
-        watch_plugins=False,
         superusers=[],
     )
     assert res["need_restart"] is False
@@ -159,7 +155,7 @@ def test_broken_file_save_requires_restart_and_backs_up(cfg_path):
     """配置文件损坏时保存（= 修复动作）必须提示重启，且原文进 .bak。"""
     cfg_path.write_text('appid = "1"\nsecret = "s\n', encoding="utf-8")  # 引号未闭合
     res = put(appid="1", secret="s", intents=True, command_prefix="/",
-              watch_plugins=False, superusers=[])
+              superusers=[])
     assert res["need_restart"] is True
     assert list(cfg_path.parent.glob("config.toml.bak-*")), "覆盖损坏配置前必须先备份"
     tomllib.loads(cfg_path.read_text(encoding="utf-8"))  # 落盘结果必须是合法 TOML

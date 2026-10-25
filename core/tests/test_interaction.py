@@ -500,7 +500,7 @@ def env(tmp_path):
     )
     plugins_dir = tmp_path / "plugins"
     plugins_dir.mkdir()
-    manager = PluginManager(str(plugins_dir), framework=framework, watch_plugins=False)
+    manager = PluginManager(str(plugins_dir), framework=framework)
     dispatcher = Dispatcher(bus, reply_manager, plugin_manager=manager, settings=None)
     dispatcher.framework = framework
     yield SimpleNamespace(

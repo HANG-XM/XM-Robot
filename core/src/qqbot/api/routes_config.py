@@ -23,7 +23,7 @@ router = APIRouter(dependencies=[Depends(auth.verify_token)])
 log = get_logger("api.config")
 
 # 允许通过 API 读写的配置键
-_KEYS = ("appid", "secret", "intents", "command_prefix", "superusers", "db_path", "log_level", "watch_plugins")
+_KEYS = ("appid", "secret", "intents", "command_prefix", "superusers", "db_path", "log_level")
 
 # no_prefix 表的默认值（与 Settings.no_prefix 一致）
 _NO_PREFIX_DEFAULTS = {"private": True, "group_at": True, "group_all": False}
@@ -49,7 +49,6 @@ class ConfigBody(BaseModel):
 
     db_path: str | None = None
     log_level: str | None = None
-    watch_plugins: bool | None = None
     no_prefix: NoPrefixBody | None = None
 
 
@@ -140,7 +139,12 @@ def _read_config_data() -> dict[str, Any]:
         data = tomllib.loads(CONFIG_PATH.read_text(encoding="utf-8"))
     except _CONFIG_ERRORS:
         return {}
-    return data if isinstance(data, dict) else {}
+    if isinstance(data, dict):
+        # 清掉已废弃的 legacy 键（watch_plugins 热重载监听已移除）：
+        # 读取侧丢弃后，下次保存重写文件时自然从磁盘消失
+        data.pop("watch_plugins", None)
+        return data
+    return {}
 
 
 def _comparable(data: dict[str, Any]) -> dict[str, Any]:
@@ -262,7 +266,6 @@ class ImportedConfig(BaseModel):
     db_path: str = "data/bot.db"
     log_level: str = "INFO"
     plugins_dir: str = "plugins"
-    watch_plugins: bool = False
 
 
 def _locate_line(content: str, key: str) -> int | None:

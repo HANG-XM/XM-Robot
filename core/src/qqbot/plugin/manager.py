@@ -1,11 +1,9 @@
 """插件管理器：目录扫描、启停、热重载。
 
 - load_all()：扫描 plugins_dir 下的插件目录并加载
-- watchfiles 监听目录变化，自动 reload 对应插件（开发模式）
 - 单个插件加载/运行异常仅记录日志，不影响主进程与其他插件
 """
 
-import asyncio
 import json
 import sys
 from collections import defaultdict
@@ -14,7 +12,6 @@ from pathlib import Path
 from typing import Any
 
 from sqlmodel import select
-from watchfiles import awatch
 
 from qqbot.command.registry import CommandRegistry
 from qqbot.framework.notify import publish_notify
@@ -32,14 +29,11 @@ from qqbot.storage import models as storage_models
 
 log = get_logger("plugin.manager")
 
-# 触发重载的文件类型
-_WATCH_SUFFIXES = (".py", ".toml")
-
 
 class PluginManager:
     """插件管理器。"""
 
-    def __init__(self, plugins_dir: str, framework: Any = None, watch_plugins: bool = True) -> None:
+    def __init__(self, plugins_dir: str, framework: Any = None) -> None:
         self.plugins_dir = Path(plugins_dir).resolve()
         # framework 由 app 组装完成后反注（加载插件时才使用）
         self.framework = framework
@@ -54,8 +48,6 @@ class PluginManager:
         self.plugin_dirs: dict[str, Path] = {}
         # 插件名 -> plugin.toml [config] 默认值（KV 合并前的基线）
         self._config_defaults: dict[str, dict] = {}
-        self._watch_task: asyncio.Task | None = None
-        self._watch_enabled = watch_plugins
 
     # ---------- 加载 ----------
 
@@ -337,69 +329,6 @@ class PluginManager:
             for p in self.plugins.values()
         ]
 
-    # ---------- 热重载监听 ----------
-
-    async def start_watching(self) -> None:
-        """启动目录监听（watch_plugins=true 时插件文件变化自动 reload）。"""
-        if not self._watch_enabled:
-            log.info("插件热重载监听已禁用（watch_plugins=false）")
-            return
-        if self._watch_task is not None or not self.plugins_dir.is_dir():
-            return
-        self._watch_task = asyncio.create_task(self._watch_loop(), name="plugin-watcher")
-        log.info("插件目录热重载监听已启动：{}", self.plugins_dir)
-
-    async def stop_watching(self) -> None:
-        if self._watch_task is None:
-            return
-        self._watch_task.cancel()
-        with suppress(asyncio.CancelledError):
-            await self._watch_task
-        self._watch_task = None
-
-    async def _watch_loop(self) -> None:
-        try:
-            async for changes in awatch(self.plugins_dir, debounce=500, recursive=True):
-                dir_names = self._changed_plugin_names(changes)
-                for dir_name in sorted(dir_names):
-                    # 目录名 -> 插件名（目录名可与 plugin.toml 的 name 不同）
-                    name = next(
-                        (n for n, d in self.plugin_dirs.items() if d.name == dir_name),
-                        None,
-                    )
-                    if name is None:
-                        continue
-                    try:
-                        result = await self.reload(name)
-                        if not result.get("ok"):
-                            log.error("插件热重载失败：{}：{}", name, result.get("error"))
-                            await self._notify(
-                                "plugin_reload_failed", "插件重载失败",
-                                f"{name}: {result.get('error')}",
-                            )
-                    except Exception as e:
-                        log.exception("插件热重载失败：{}", name)
-                        await self._notify("plugin_reload_failed", "插件重载失败", f"{name}: {e!r}")
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            log.exception("插件目录监听异常退出")
-
     async def _notify(self, kind: str, title: str, detail: str) -> None:
         """发布关键事件通知（经 framework.bus，供 Electron 分级提示）。"""
         await publish_notify(getattr(self.framework, "bus", None), kind, title, detail)
-
-    def _changed_plugin_names(self, changes) -> set[str]:
-        """从 watchfiles 变更集合提取受影响的插件目录名。"""
-        names: set[str] = set()
-        for _, path_str in changes:
-            path = Path(path_str)
-            if path.suffix not in _WATCH_SUFFIXES:
-                continue
-            try:
-                rel = path.relative_to(self.plugins_dir)
-            except ValueError:
-                continue
-            if len(rel.parts) >= 2:
-                names.add(rel.parts[0])
-        return names

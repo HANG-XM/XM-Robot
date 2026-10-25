@@ -126,10 +126,9 @@ class QQBotApp:
 
         self.bus.subscribe("status.changed", _on_status_changed)
 
-        # 插件系统：加载全部插件并启动热重载监听（数据库就绪后，插件可用 KV）
+        # 插件系统：加载全部插件（数据库就绪后，插件可用 KV）
         if self.plugin_manager is not None:
             await self.plugin_manager.load_all()
-            await self.plugin_manager.start_watching()
 
         config = uvicorn.Config(
             fastapi_app,
@@ -268,7 +267,6 @@ class QQBotApp:
             with suppress(Exception):
                 await self.client.close()
         if self.plugin_manager is not None:
-            await self.plugin_manager.stop_watching()
             await self.plugin_manager.unload_all()
         await self.reply_manager.stop()
 

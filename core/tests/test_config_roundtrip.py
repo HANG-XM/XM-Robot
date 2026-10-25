@@ -49,7 +49,6 @@ FIELDS = [
     ("superusers", [REAL_OPENID]),
     ("db_path", "data/bot.db"),
     ("log_level", "INFO"),
-    ("watch_plugins", False),
 ]
 
 

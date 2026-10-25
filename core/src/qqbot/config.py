@@ -92,8 +92,6 @@ class Settings(BaseSettings):
     db_path: str = "data/bot.db"
     log_level: str = "INFO"
     plugins_dir: str = "plugins"
-    # 插件热重载监听（生产默认关闭，修改后需重启核心生效）
-    watch_plugins: bool = False
 
     # config.toml 解析失败时由 _degraded_settings 置为 True（仅供 /api/status 暴露）。
     # 下面的 validator 会丢弃一切外部输入，保证它只能由代码在构造后显式赋值。

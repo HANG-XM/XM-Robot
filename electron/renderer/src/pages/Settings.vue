@@ -38,7 +38,6 @@ const form = ref({
   command_prefix: "/",
   no_prefix: { private: true, group_at: true, group_all: false },
   db_path: "data/bot.db",
-  watch_plugins: false,
   superusers: [],
 });
 
@@ -150,7 +149,6 @@ onMounted(async () => {
     form.value.command_prefix = cfg.command_prefix ?? "/";
     form.value.no_prefix = { private: true, group_at: true, group_all: false, ...(cfg.no_prefix || {}) };
     form.value.db_path = cfg.db_path || "data/bot.db";
-    form.value.watch_plugins = cfg.watch_plugins ?? false;
     form.value.superusers = Array.isArray(cfg.superusers) ? cfg.superusers : [];
   } catch (e) {
     loadFailed.value = true;
@@ -184,7 +182,6 @@ async function save() {
       intents: form.value.intents,
       command_prefix: form.value.command_prefix,
       no_prefix: { ...form.value.no_prefix },
-      watch_plugins: form.value.watch_plugins,
       superusers: form.value.superusers.filter((s) => String(s || "").trim() !== ""),
     };
     if (form.value.secret) body.secret = form.value.secret;
@@ -425,21 +422,6 @@ async function importConfig() {
         命中黑名单的群/用户发来的消息会被框架直接忽略：不写消息流、不进插件、不回复命令；
         仅在拉黑后对方<b>第一次</b>发消息时提醒一次「已被拉黑」，之后保持沉默。
       </n-alert>
-    </n-card>
-
-    <n-card size="small">
-      <template #header>
-        <n-space align="center" :size="8">
-          <span>插件</span>
-          <n-tag size="small" type="warning">需重启核心</n-tag>
-        </n-space>
-      </template>
-      <n-form label-placement="left" label-width="260">
-        <n-form-item label="监听插件目录变化自动重载">
-          <n-switch v-model:value="form.watch_plugins" />
-        </n-form-item>
-      </n-form>
-      <n-text depth="3">开发时开启方便调试，生产环境建议关闭</n-text>
     </n-card>
 
     <n-card size="small">

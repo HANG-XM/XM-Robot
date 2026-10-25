@@ -64,7 +64,7 @@ def env(tmp_path):
     plugins_dir.mkdir()
     _write_command_plugin(plugins_dir)
 
-    manager = PluginManager(str(plugins_dir), framework=framework, watch_plugins=False)
+    manager = PluginManager(str(plugins_dir), framework=framework)
     asyncio.run(manager.load_all())
 
     settings = Settings(command_prefix="/", no_prefix=NoPrefixConfig())
