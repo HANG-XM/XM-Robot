@@ -180,15 +180,51 @@ class PluginManager:
     def is_enabled(self, name: str) -> bool:
         return self._enabled.get(name, False)
 
-    def enable(self, name: str) -> None:
-        self._require_plugin(name)
-        self._enabled[name] = True
-        log.info("插件已启用：{}", name)
+    async def enable(self, name: str) -> dict:
+        """启用：恢复生命周期（on_load + 重挂命令/事件）。
 
-    def disable(self, name: str) -> None:
+        禁用只是暂停、实例保留在 plugins 里，所以启用要走一遍完整 on_load ——
+        插件在 on_load 里建立的总线订阅（bus.subscribe）随禁用时的 on_unload
+        摘掉了，必须重新建立。返回 {"ok": bool, "error": str|None}。
+        """
         self._require_plugin(name)
+        if self._enabled.get(name, False):
+            return {"ok": True}
+        plugin = self.plugins[name]
+        try:
+            await plugin.on_load(self.framework)
+        except Exception as e:
+            # on_load 失败：插件实际没起来，保持禁用并回滚本次可能的部分注册
+            self.command_registry.unregister_plugin(name)
+            self.unbind_events(name)
+            log.exception("插件启用失败（on_load 异常，保持禁用）：{}", name)
+            return {"ok": False, "error": repr(e)}
+        self._enabled[name] = True
+        self._bind_events(plugin)
+        _register_commands(plugin, plugin.name, self.command_registry)
+        log.info("插件已启用：{}", name)
+        return {"ok": True}
+
+    async def disable(self, name: str) -> dict:
+        """禁用：暂停生命周期（on_unload + 摘命令/事件钩子），实例保留。
+
+        关键是 on_unload：插件自己经 bus.subscribe 建立的订阅只能由插件在
+        on_unload 里摘除（框架无法代摘）—— 只翻 enabled 布尔挡不住总线通路，
+        dispatcher 的 enabled 检查只覆盖命令与事件钩子两条路。
+        """
+        self._require_plugin(name)
+        if not self._enabled.get(name, False):
+            return {"ok": True}
+        plugin = self.plugins[name]
+        self.command_registry.unregister_plugin(name)
+        self.unbind_events(name)
+        try:
+            await plugin.on_unload()
+        except Exception:
+            log.exception("插件禁用时 on_unload 异常（命令与事件已摘除）：{}", name)
         self._enabled[name] = False
         log.info("插件已禁用：{}", name)
+        return {"ok": True}
 
     async def reload(self, name: str) -> dict:
         """热重载：先加载新实例到临时变量，成功才替换，失败保留旧实例。
@@ -253,6 +289,13 @@ class PluginManager:
         self.plugin_dirs[new_name] = plugin_dir
         self._enabled[new_name] = enabled
         self._bind_events(new_plugin)
+        if not enabled:
+            # 与 disable 同语义：重载会重跑 on_load（总线订阅等随之复活），
+            # 禁用状态下必须再次停掉生命周期，否则「已禁用」插件继续收消息
+            self.command_registry.unregister_plugin(new_name)
+            self.unbind_events(new_name)
+            with suppress(Exception):
+                await new_plugin.on_unload()
         log.info("插件重载完成：{}（目录：{}）", new_name, plugin_dir.name)
         return {"ok": True}
 

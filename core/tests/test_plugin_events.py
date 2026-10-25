@@ -132,7 +132,7 @@ async def _append(target: list, item) -> None:
 def test_disabled_plugin_is_skipped(env):
     make_event_plugin(env.root, "welcomer", [EVENT_GROUP_MEMBER_ADD], "self.seen = ctx.event_type")
     asyncio.run(env.manager.load_all())
-    env.manager.disable("welcomer")
+    asyncio.run(env.manager.disable("welcomer"))  # disable 现为 async：会跑 on_unload 暂停生命周期
     asyncio.run(env.dispatcher.dispatch_event(_member_event()))
     assert not hasattr(env.manager.plugins["welcomer"], "seen")
     asyncio.run(env.manager.unload_all())

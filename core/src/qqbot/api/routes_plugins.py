@@ -69,16 +69,16 @@ async def list_plugins(request: Request) -> list[dict]:
 async def enable_plugin(name: str, request: Request) -> dict:
     pm = _plugin_manager(request)
     _get_plugin(pm, name)
-    pm.enable(name)
-    return {"ok": True}
+    # enable 会重跑插件 on_load（恢复总线订阅），失败时返回 {"ok": False, "error"}
+    return await pm.enable(name)
 
 
 @router.post("/api/plugins/{name}/disable")
 async def disable_plugin(name: str, request: Request) -> dict:
     pm = _plugin_manager(request)
     _get_plugin(pm, name)
-    pm.disable(name)
-    return {"ok": True}
+    # disable 会跑插件 on_unload（摘掉总线订阅），不只是翻 enabled 布尔
+    return await pm.disable(name)
 
 
 @router.post("/api/plugins/{name}/reload")
