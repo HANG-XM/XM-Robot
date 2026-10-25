@@ -68,7 +68,7 @@ function colorOf(level) {
 
 <template>
   <div ref="box" class="log-view">
-    <div v-for="(l, i) in shown" :key="i" class="line" :style="{ color: colorOf(l.level) }">
+    <div v-for="(l, i) in shown" :key="i" class="line" :class="l.level.toLowerCase()" :style="{ color: colorOf(l.level) }">
       <span class="time">{{ l.time }}</span>
       <span class="level">[{{ l.level }}]</span>
       <span class="name">[{{ l.name }}]</span>
@@ -86,7 +86,9 @@ function colorOf(level) {
   font-size: 12px;
   padding: 10px 12px;
 }
-.line { white-space: pre-wrap; word-break: break-all; line-height: 1.6; }
+.line { white-space: pre-wrap; word-break: break-all; line-height: 1.6; padding: 1px 6px; margin: 0 -6px; border-radius: 4px; }
+.line.error { background: var(--error-soft); }
+.line.warning { background: var(--warning-soft); }
 .time { opacity: 0.6; margin-right: 8px; }
 .level { margin-right: 6px; font-weight: 600; }
 .name { margin-right: 6px; opacity: 0.8; }

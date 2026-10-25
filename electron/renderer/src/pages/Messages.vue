@@ -53,6 +53,38 @@ const tableKey = computed(
   () => `${view.value}|${store.order}|${store.timeRange ? store.timeRange.join("-") : "all"}`
 );
 
+/** 跨天日期分隔标签：今天 / 昨天 / （跨年带年份的）M月D日。 */
+function dayLabel(ts) {
+  const d = new Date(ts * 1000);
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const day = 24 * 3600 * 1000;
+  const that = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  if (that === startOfToday) return "今天";
+  if (that === startOfToday - day) return "昨天";
+  const md = `${d.getMonth() + 1}月${d.getDate()}日`;
+  return d.getFullYear() === now.getFullYear() ? md : `${d.getFullYear()}年${md}`;
+}
+
+/**
+ * 气泡流渲染列表：日期变化的气泡前插入分隔线项（纯渲染层，不动 store）。
+ * 逆序时（新的在上）分隔线插在「日期将要变化」的气泡前同样成立 ——
+ * 逻辑只依赖相邻两条的日期字符串是否不同，与方向无关。
+ */
+const displayItems = computed(() => {
+  const items = [];
+  let lastDay = "";
+  store.displayed.forEach((m, i) => {
+    const day = new Date(m.timestamp * 1000).toDateString();
+    if (day !== lastDay) {
+      lastDay = day;
+      items.push({ divider: true, uid: `d${i}-${m.timestamp}`, label: dayLabel(m.timestamp) });
+    }
+    items.push(m);
+  });
+  return items;
+});
+
 // 数据由 App.vue 常驻 /ws/events 写入 store；进入页面时为空则拉一次历史
 onMounted(() => {
   if (store.list.length === 0) {
@@ -101,11 +133,10 @@ onBeforeUnmount(() => {
 
     <n-card v-if="view === 'bubble'" size="small" class="bubble-card" style="flex: 1; overflow: auto">
       <div class="stream">
-        <message-bubble
-          v-for="m in store.displayed"
-          :key="m.uid"
-          :msg="m"
-        />
+        <template v-for="item in displayItems" :key="item.uid">
+          <div v-if="item.divider" class="day-divider"><span>{{ item.label }}</span></div>
+          <message-bubble v-else :msg="item" />
+        </template>
         <empty-state
           v-if="!store.displayed.length"
           text="还没有消息，去 QQ 群里说句话试试"
@@ -131,4 +162,20 @@ onBeforeUnmount(() => {
 .toolbar { margin-bottom: 12px; flex: none; }
 /* 气泡流：内容最大 720px 居中，超宽屏不满铺（§5.4） */
 .stream { max-width: 720px; margin: 0 auto; }
+/* 跨天日期分隔线：两侧细线夹日期 */
+.day-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 14px 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+.day-divider::before,
+.day-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
 </style>

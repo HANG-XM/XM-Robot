@@ -4,7 +4,7 @@
  * 数据来自核心 GET /api/about。
  */
 import { computed, onMounted, ref } from "vue";
-import { NButton, NDescriptions, NDescriptionsItem, NTooltip, useMessage } from "naive-ui";
+import { NButton, NCard, NDescriptions, NDescriptionsItem, NTooltip, useMessage } from "naive-ui";
 import PageHeader from "../components/PageHeader.vue";
 import { get } from "../api/client";
 
@@ -61,19 +61,75 @@ onMounted(load);
       </template>
     </page-header>
 
-    <n-descriptions v-if="about" label-placement="left" :column="1" bordered size="small">
-      <n-descriptions-item label="框架版本">{{ about.framework_version }}</n-descriptions-item>
-      <n-descriptions-item label="核心版本">{{ about.core_version }}</n-descriptions-item>
-      <n-descriptions-item label="Python 版本">{{ about.python_version }}</n-descriptions-item>
-      <n-descriptions-item label="botpy 版本">{{ about.botpy_version }}</n-descriptions-item>
-      <n-descriptions-item label="当前 Bot">{{ about.sdk_bot_name || "未连接" }}</n-descriptions-item>
-      <n-descriptions-item label="运行时长">{{ uptimeText }}</n-descriptions-item>
-    </n-descriptions>
+    <n-card size="small" class="hero">
+      <div class="hero-row">
+        <span class="logo-mark">梦</span>
+        <div class="hero-texts">
+          <span class="hero-name">小梦框架</span>
+          <span class="hero-sub">QQ 机器人框架 · 可扩展的消息机器人</span>
+        </div>
+        <span v-if="about" class="hero-ver">v{{ about.framework_version }}</span>
+      </div>
+    </n-card>
+
+    <n-card v-if="about" size="small" title="运行环境" class="section-gap">
+      <n-descriptions label-placement="left" :column="1" bordered size="small">
+        <n-descriptions-item label="核心版本">{{ about.core_version }}</n-descriptions-item>
+        <n-descriptions-item label="Python 版本">{{ about.python_version }}</n-descriptions-item>
+        <n-descriptions-item label="botpy 版本">{{ about.botpy_version }}</n-descriptions-item>
+        <n-descriptions-item label="当前 Bot">{{ about.sdk_bot_name || "未连接" }}</n-descriptions-item>
+        <n-descriptions-item label="运行时长">{{ uptimeText }}</n-descriptions-item>
+      </n-descriptions>
+    </n-card>
   </div>
 </template>
 
 <style scoped>
 .about {
   max-width: 640px;
+}
+.section-gap {
+  margin-top: 12px;
+}
+.hero-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.logo-mark {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: var(--brand);
+  color: #fff;
+  font-size: 19px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.hero-texts {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.hero-name {
+  font-size: 16px;
+  font-weight: 600;
+}
+.hero-sub {
+  font-size: 12px;
+  color: var(--muted);
+}
+.hero-ver {
+  margin-left: auto;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--brand);
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--brand-soft);
 }
 </style>

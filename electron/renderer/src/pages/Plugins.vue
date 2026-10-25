@@ -1,5 +1,5 @@
 <script setup>
-import { h, onMounted, ref } from "vue";
+import { computed, h, onMounted, ref } from "vue";
 import { NAlert, NButton, NCard, NDataTable, NModal, NInput, NSpace, NTag, useMessage } from "naive-ui";
 import EmptyState from "../components/EmptyState.vue";
 import PageHeader from "../components/PageHeader.vue";
@@ -7,6 +7,11 @@ import { usePluginsStore } from "../stores/plugins";
 
 const store = usePluginsStore();
 const message = useMessage();
+
+// 摘要条统计
+const totalCount = computed(() => store.list.length);
+const enabledCount = computed(() => store.list.filter((p) => p.enabled).length);
+const disabledCount = computed(() => totalCount.value - enabledCount.value);
 
 const showConfig = ref(false);
 const configTarget = ref("");
@@ -119,6 +124,12 @@ onMounted(() => store.fetchAll());
   <div>
     <page-header title="插件管理" subtitle="已加载的插件，可启用 / 禁用 / 重载 / 配置" />
 
+    <div class="summary">
+      <span class="s-item"><i class="dot all" />共 {{ totalCount }} 个插件</span>
+      <span class="s-item"><i class="dot on" />启用 {{ enabledCount }}</span>
+      <span class="s-item"><i class="dot off" />禁用 {{ disabledCount }}</span>
+    </div>
+
     <n-card size="small" :content-style="{ padding: '8px' }">
       <n-data-table :columns="columns" :data="store.list" :loading="store.loading" size="small">
         <template #empty>
@@ -142,3 +153,27 @@ onMounted(() => store.fetchAll());
     </n-modal>
   </div>
 </template>
+
+<style scoped>
+.summary {
+  display: flex;
+  gap: 18px;
+  margin: 0 2px 10px;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+.s-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+}
+.dot.all { background: var(--brand); }
+.dot.on { background: var(--success); }
+.dot.off { background: var(--muted-2); }
+</style>
