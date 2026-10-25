@@ -89,11 +89,22 @@ function ensureCoreWorkspace() {
   for (const dir of ["config", "data", "plugins"]) {
     fs.mkdirSync(path.join(CORE_CWD, dir), { recursive: true });
   }
-  // 默认插件（echo/reminder）随安装包发布；用户目录已存在则不覆盖
+  // 默认插件（echo/reminder/group_admin_demo/button_demo）随安装包发布。
+  // 逐个插件目录补齐「用户目录里还不存在的」：老版本升级后新内置插件也能到位，
+  // 同时不覆盖用户已改过的同名插件。
   const src = path.join(process.resourcesPath, "plugins");
   const dest = path.join(CORE_CWD, "plugins");
-  if (fs.existsSync(src) && fs.readdirSync(dest).length === 0) {
-    fs.cpSync(src, dest, { recursive: true });
+  if (!fs.existsSync(src)) return;
+  for (const name of fs.readdirSync(src)) {
+    const from = path.join(src, name);
+    const to = path.join(dest, name);
+    try {
+      if (!fs.statSync(from).isDirectory()) continue;
+      if (fs.existsSync(to)) continue;
+      fs.cpSync(from, to, { recursive: true });
+    } catch (err) {
+      console.warn(`[core] 释放内置插件 ${name} 失败：${err}`);
+    }
   }
 }
 

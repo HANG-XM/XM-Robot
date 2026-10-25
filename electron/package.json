@@ -1,6 +1,6 @@
 {
   "name": "qqbot-desktop",
-  "version": "0.3.7",
+  "version": "0.3.16",
   "private": true,
   "description": "QQ 机器人桌面壳（Electron + Vue3 + Naive UI）",
   "main": "main.js",
@@ -18,6 +18,7 @@
       "icon": "resources/icon.ico"
     },
     "nsis": {
+      "include": "build/installer.nsh",
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
