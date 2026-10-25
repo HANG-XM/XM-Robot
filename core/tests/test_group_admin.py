@@ -10,9 +10,9 @@ from types import SimpleNamespace
 import pytest
 from botpy.errors import ApiError
 
-from qqbot.framework.errors import GroupAdminError
+from qqbot.framework.errors import GroupAdminError, err_code
 from qqbot.framework.events import BotEvent
-from qqbot.framework.group_admin import GroupAdminService, _err_code
+from qqbot.framework.group_admin import GroupAdminService
 from qqbot.framework.normalizer import EventNormalizer
 from qqbot.plugin.context import PluginContext
 
@@ -205,8 +205,8 @@ def test_err_code_falls_back_to_class_name():
     """无 code 属性时退化到响应类名 —— 直接访问 e.code 会抛 AttributeError。"""
     from botpy.errors import ForbiddenError
 
-    assert _err_code(ForbiddenError("x")) == "ForbiddenError"
-    assert _err_code(ApiError("x", 40062003)) == "40062003"
+    assert err_code(ForbiddenError("x")) == "ForbiddenError"
+    assert err_code(ApiError("x", 40062003)) == "40062003"
 
 
 # ---------- ctx 层：权限门 ----------
