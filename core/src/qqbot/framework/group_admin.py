@@ -1,4 +1,4 @@
-"""群管理服务：入群审批 + 成员禁言 + 禁言查询。
+"""群管理服务：入群审批 + 成员禁言 + 禁言查询 + 群成员管理（列表/详情/批量移除/群黑名单）。
 
 官方约束（v2 API，bot.qq.com 文档口径，2026-10 实测核对）：
 - 审批：POST /v2/groups/{group_openid}/approval_join_request/{member_openid}，60 QPM，
@@ -6,9 +6,16 @@
 - 禁言：POST /v2/groups/{group_openid}/restrict_chat_setting，60 QPM，单次 ≤10 人，
   最长 30 天；只能操作普通成员（不能动群主/管理员/机器人）。
 - 禁言查询：GET 同 URL，30 QPM，返回全员禁言规则 + 禁言中成员列表。
+- 成员列表：GET /v2/groups/{group_openid}/members，游标分页（官方变更记录 20260903）。
+- 成员详情：GET /v2/groups/{group_openid}/members/{member_openid}。
+- 批量移除：POST /v2/groups/{group_openid}/batch_remove_members，30 QPM，单次 ≤20 人，
+  **内邀白名单，未开放报 11253**。
+- 群黑名单：GET/POST /v2/groups/{group_openid}/member_blacklist，60 QPM，单次 ≤20 人，
+  成员在群中时 add 失败；**内邀白名单，11253**。
 
 设计：与 ActiveMessageService 同范式 —— set_api() 由客户端就绪后注入，
-平台异常统一包装为 GroupAdminError（带平台错误码），60 QPM 用信号量串行化。
+平台异常统一包装为 GroupAdminError（带平台错误码），限频接口用信号量串行化。
+成员管理一组接口 botpy-v2 1.0.2 尚无方法，走 Route 旁路调用 botpy 自带 _http。
 捕获用 RuntimeError（= 全部 botpy 异常的共同基类）而非 ApiError：
 botpy 的 HTTP 层错误类（ForbiddenError / NotFoundError / SequenceNumberError /
 ServerError 等）直接继承 RuntimeError，不是 ApiError 子类。
@@ -16,23 +23,26 @@ ServerError 等）直接继承 RuntimeError，不是 ApiError 子类。
 
 import asyncio
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Iterator
 
-from qqbot.framework.errors import GroupAdminError
+from botpy.http import Route
+
+from qqbot.framework.errors import GroupAdminError, err_code, translate_api_error
 from qqbot.logging import get_logger
 
 log = get_logger("group_admin")
 
+# 成员管理单次上限：批量移除与群黑名单增删都是 20 人/次
+MEMBER_BATCH_SIZE = 20
 
-def _err_code(e: BaseException) -> str:
-    """取平台错误码的可读表示。
+# 群黑名单单页上限（默认 20，最大 100）
+BLACKLIST_MAX_LIMIT = 100
 
-    botpy 只在业务码非 0 时才给异常附加 code 属性；HTTP 层错误
-    （ForbiddenError / NotFoundError / ServerError 等）没有 code，
-    此时退化为响应类名，避免直接访问 e.code 抛 AttributeError。
-    """
-    code = getattr(e, "code", 0) or 0
-    return str(code) if code else type(e).__name__
+
+def _chunks(items: list[str], size: int) -> Iterator[list[str]]:
+    """把列表切成 ≤size 的片（保持顺序）。"""
+    for i in range(0, len(items), size):
+        yield items[i : i + size]
 
 
 class GroupAdminService:
@@ -71,7 +81,7 @@ class GroupAdminService:
                 )
             except RuntimeError as e:
                 raise GroupAdminError(
-                    f"入群审批失败(平台 {_err_code(e)})：group={group_openid} member={member_openid}"
+                    f"入群审批失败(平台 {err_code(e)})：group={group_openid} member={member_openid}"
                 ) from e
         log.info("入群审批通过：group={} member={}", group_openid, member_openid)
 
@@ -97,7 +107,7 @@ class GroupAdminService:
                 )
             except RuntimeError as e:
                 raise GroupAdminError(
-                    f"入群拒绝失败(平台 {_err_code(e)})：group={group_openid} member={member_openid}"
+                    f"入群拒绝失败(平台 {err_code(e)})：group={group_openid} member={member_openid}"
                 ) from e
         log.info(
             "入群申请已拒绝：group={} member={} 理由={} 拉黑={}",
@@ -139,7 +149,7 @@ class GroupAdminService:
                 return await self.api.get_group_mute_setting(group_openid=group_openid)
             except RuntimeError as e:
                 raise GroupAdminError(
-                    f"禁言查询失败(平台 {_err_code(e)})：group={group_openid}"
+                    f"禁言查询失败(平台 {err_code(e)})：group={group_openid}"
                 ) from e
 
     async def _set_mute(self, group_openid: str, members: list[dict]) -> None:
@@ -153,5 +163,139 @@ class GroupAdminService:
                 )
             except RuntimeError as e:
                 raise GroupAdminError(
-                    f"禁言设置失败(平台 {_err_code(e)})：group={group_openid}"
+                    f"禁言设置失败(平台 {err_code(e)})：group={group_openid}"
                 ) from e
+
+    # ---------- 群成员管理（官方变更记录 20260903，Route 旁路）----------
+
+    def _translate(self, e: BaseException, action: str, detail: str) -> Exception:
+        """平台异常 -> 框架异常。11253（白名单/内邀）显式翻译，其余带码包装。"""
+        return translate_api_error(e, action, detail, GroupAdminError)
+
+    async def list_members(self, group_openid: str, cursor: str = "") -> dict:
+        """群成员列表（游标分页），透传 members + next_cursor（空=末页），不自动翻页。"""
+        self._require_api()
+        route = Route("GET", "/v2/groups/{group_openid}/members", group_openid=group_openid)
+        params = {"cursor": cursor} if cursor else None
+        async with self._sem:
+            try:
+                resp = await self.api._http.request(route, params=params)
+            except RuntimeError as e:
+                raise self._translate(e, "群成员列表拉取", f"group={group_openid}") from e
+        count = len(resp.get("members") or []) if isinstance(resp, dict) else 0
+        log.info("群成员列表拉取：{} 条，cursor={}", count, cursor or "（首页）")
+        return resp
+
+    async def get_member(self, group_openid: str, member_openid: str) -> dict:
+        """群成员详情（用户名、角色、入群时间等），响应原样返回。"""
+        self._require_api()
+        route = Route(
+            "GET",
+            "/v2/groups/{group_openid}/members/{member_openid}",
+            group_openid=group_openid,
+            member_openid=member_openid,
+        )
+        async with self._sem:
+            try:
+                return await self.api._http.request(route)
+            except RuntimeError as e:
+                raise self._translate(
+                    e, "群成员详情查询", f"group={group_openid} member={member_openid}"
+                ) from e
+
+    async def batch_remove(
+        self, group_openid: str, member_openids: list[str], add_to_blacklist: bool = False
+    ) -> dict:
+        """批量移除群成员（30 QPM，单次 ≤20，超员自动按 20 分片顺序调用）。
+
+        返回 `{"fail_openids": [...]}`——各片 `add_to_member_blacklist_fail_openids`
+        的合并列表（平台对移除动作只返回总体结果，逐人失败仅出现在拉黑环节）。
+        """
+        self._require_api()
+        if not member_openids:
+            raise GroupAdminError("批量移除的成员列表不能为空")
+        merged_fail: list[str] = []
+        async with self._sem:
+            for chunk in _chunks(member_openids, MEMBER_BATCH_SIZE):
+                route = Route(
+                    "POST", "/v2/groups/{group_openid}/batch_remove_members",
+                    group_openid=group_openid,
+                )
+                try:
+                    resp = await self.api._http.request(
+                        route,
+                        json={
+                            "member_openids": chunk,
+                            "add_to_member_blacklist": add_to_blacklist,
+                        },
+                    )
+                except RuntimeError as e:
+                    raise self._translate(
+                        e, "批量移除群成员", f"group={group_openid} 本批 {len(chunk)} 人"
+                    ) from e
+                fails = resp.get("add_to_member_blacklist_fail_openids") if isinstance(resp, dict) else None
+                if fails:
+                    merged_fail.extend(fails)
+        log.info(
+            "批量移除：请求 %d 个，失败 %d 个，group=%s",
+            len(member_openids), len(merged_fail), group_openid,
+        )
+        return {"fail_openids": merged_fail}
+
+    async def list_blacklist(self, group_openid: str, cursor: str = "", limit: int = 20) -> dict:
+        """群黑名单列表（分页），limit > 100 时截到 100，参数透传不自动翻页。"""
+        self._require_api()
+        effective_limit = min(limit, BLACKLIST_MAX_LIMIT)
+        route = Route("GET", "/v2/groups/{group_openid}/member_blacklist", group_openid=group_openid)
+        params: dict = {"limit": effective_limit}
+        if cursor:
+            params["cursor"] = cursor
+        async with self._sem:
+            try:
+                resp = await self.api._http.request(route, params=params)
+            except RuntimeError as e:
+                raise self._translate(e, "群黑名单查询", f"group={group_openid}") from e
+        count = len(resp.get("members") or []) if isinstance(resp, dict) else 0
+        log.info("群黑名单查询：{} 条，cursor={}", count, cursor or "（首页）")
+        return resp
+
+    async def blacklist_add(self, group_openid: str, member_openids: list[str]) -> dict:
+        """加入群黑名单（60 QPM，单次 ≤20 自动分片；成员在群中时该片 add 失败）。
+
+        返回 `{"fail_openids": [...]}`——各片失败 openid 的合并列表，原样透传不吞。
+        """
+        return await self._blacklist_op(group_openid, member_openids, "add")
+
+    async def blacklist_remove(self, group_openid: str, member_openids: list[str]) -> dict:
+        """移出群黑名单（60 QPM，单次 ≤20 自动分片），返回同 blacklist_add。"""
+        return await self._blacklist_op(group_openid, member_openids, "del")
+
+    async def _blacklist_op(
+        self, group_openid: str, member_openids: list[str], op: str
+    ) -> dict:
+        self._require_api()
+        if not member_openids:
+            raise GroupAdminError(f"群黑名单 {op} 的成员列表不能为空")
+        merged_fail: list[str] = []
+        async with self._sem:
+            for chunk in _chunks(member_openids, MEMBER_BATCH_SIZE):
+                route = Route(
+                    "POST", "/v2/groups/{group_openid}/member_blacklist",
+                    group_openid=group_openid,
+                )
+                try:
+                    resp = await self.api._http.request(
+                        route, json={"op": op, "member_openids": chunk}
+                    )
+                except RuntimeError as e:
+                    raise self._translate(
+                        e, f"群黑名单 {op}", f"group={group_openid} 本批 {len(chunk)} 人"
+                    ) from e
+                fails = resp.get("fail_openids") if isinstance(resp, dict) else None
+                if fails:
+                    merged_fail.extend(fails)
+        log.info(
+            "群黑名单 %s：请求 %d 个，失败 %d 个，group=%s",
+            op, len(member_openids), len(merged_fail), group_openid,
+        )
+        return {"fail_openids": merged_fail}
