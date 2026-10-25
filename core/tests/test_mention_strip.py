@@ -158,27 +158,37 @@ def test_bot_and_human_together_strip_whole_head(env):
     assert env.records[0]["mentions"] == [HUMAN]
 
 
-# ---------- 零误伤：@真人 不剥 ----------
+# ---------- 文本零 @：@真人 的段也剥，命令是否执行由 group_at/group_all 分链决定 ----------
 
 
-def test_human_mention_is_not_stripped(env):
-    """`@张三 /menu` → 不执行（@ 的人是真人，不是机器人）。"""
+def test_human_mention_text_stripped(env):
+    """`@张三 /menu` → 文本剥成 '/menu'，at_bot=False；本 env 配了前缀 → 命令执行。
+
+    旧契约（0.3.6「零误伤」）已废：没 @ 机器人也剥，at_bot=False 落进
+    _should_match_command 的 group_all 分支——group_at 语义由分链天然保住。
+    """
     event = EventNormalizer.from_group(
         _msg(f"<@{HUMAN}> /menu", mentions=[_at(HUMAN)])
     )
     r = asyncio.run(env.dispatcher.dispatch(event))
-    assert r.matched is None
-    assert env.records == []
+    assert r.matched == "menu"
+    assert env.records[0]["content"] == "menu"   # 文本零 @
+    assert env.records[0]["at_bot"] is False
+    assert env.records[0]["mentions"] == [HUMAN]  # 目标来源不受影响
 
 
-def test_mention_in_middle_is_kept(env):
-    """`/mute @某人 10` 的 @ 在正文里，不剥（否则 args 错位）。"""
+def test_mention_in_middle_is_deleted(env):
+    """`/menu @张三 10` 的中段 @ 也删：content='menu 10'，args=['10']，张三仍在 mentions。
+
+    目标一律走 mentions（util.resolve），args 里不再有 <@openid> 死文本。
+    """
     event = EventNormalizer.from_group(
         _msg(f"/menu <@{HUMAN}> 10", mentions=[_at(HUMAN)])
     )
     assert asyncio.run(env.dispatcher.dispatch(event)).matched == "menu"
-    assert env.records[0]["content"] == "menu <@%s> 10" % HUMAN
-    assert env.records[0]["args"] == [f"<@{HUMAN}>", "10"]
+    assert env.records[0]["content"] == "menu 10"
+    assert env.records[0]["args"] == ["10"]
+    assert env.records[0]["mentions"] == [HUMAN]
 
 
 # ---------- 老路径：GROUP_AT 不受影响 ----------
@@ -226,6 +236,28 @@ def test_no_prefix_at_bot_works(env_no_prefix):
     assert asyncio.run(env_no_prefix.dispatcher.dispatch(event)).matched == "menu"
 
 
+def test_no_prefix_slash_command_works(env_no_prefix):
+    """无前缀 + @机器人 + `/menu`（带斜杠）→ 命令执行，插件看到纯命令体。
+
+    2026-10-23 真机回归：/签到 双重静默——no_prefix 模式下 parse 把「/签到」
+    整个当命令名，注册表里没有；总线又没人剥斜杠，ai_reply 按 / 开头忽略。
+    修复：/ 作为兜底前缀，命令匹配与总线剥前缀都认它。
+    """
+    event = EventNormalizer.from_group(_msg(f"<@{BOT}> /menu"))
+    r = asyncio.run(env_no_prefix.dispatcher.dispatch(event))
+    assert r.matched == "menu"
+    assert env_no_prefix.records[0]["content"] == "menu"
+    assert env_no_prefix.records[0]["args"] == []
+
+
+def test_no_prefix_slash_unknown_not_matched(env_no_prefix):
+    """无前缀 + `/乱打的`（未注册命令）→ 不执行，留给总线上的兜底插件。"""
+    event = EventNormalizer.from_group(_msg(f"<@{BOT}> /乱打的"))
+    r = asyncio.run(env_no_prefix.dispatcher.dispatch(event))
+    assert r.matched is None
+    assert env_no_prefix.records == []
+
+
 def test_no_prefix_bare_text_blocked(env_no_prefix):
     """无前缀 + 不 @ + group_all=false → 不执行（配置语义不变）。"""
     event = EventNormalizer.from_group(_msg("menu"))
@@ -239,11 +271,12 @@ def test_no_prefix_group_all_enabled(env_no_prefix):
     assert asyncio.run(env_no_prefix.dispatcher.dispatch(event)).matched == "menu"
 
 
-# ---------- 写库与总线仍是原文 ----------
+# ---------- 写库仍是原文；总线剥掉命令前缀 ----------
 
 
-def test_bus_and_db_keep_original_content(env):
-    """命令路径只改下发给插件的副本；总线和 messages 表仍是平台原文。"""
+def test_db_keeps_original_but_bus_strips_prefix(env):
+    """messages 表仍是平台原文；总线给订阅方的是「剥掉命令前缀后的文本」
+    （2026-10-23 契约：前缀一律视为前缀，不管命令匹配开没开）。"""
     received = []
 
     async def on_message(ev):
@@ -253,8 +286,8 @@ def test_bus_and_db_keep_original_content(env):
     raw = f"<@{BOT}> /menu"
     asyncio.run(env.dispatcher.dispatch(EventNormalizer.from_group(_msg(raw))))
 
-    assert [e.content for e in received] == [raw]
-    assert received[0].at_bot is True       # at_bot 有值，content 不变
+    assert [e.content for e in received] == ["menu"]  # @段 + 前缀都剥掉
+    assert received[0].at_bot is True
 
     import sqlite3
 
@@ -263,7 +296,43 @@ def test_bus_and_db_keep_original_content(env):
         rows = con.execute("select content from messages").fetchall()
     finally:
         con.close()
-    assert rows == [(raw,)]
+    assert rows == [(raw,)]  # 写库不变，仍是原文
+
+
+def test_bus_content_unchanged_without_prefix(env):
+    """不带命令前缀的消息：总线内容与原文一致（只剥前缀，不多剥）。"""
+    received = []
+
+    async def on_message(ev):
+        received.append(ev)
+
+    env.bus.subscribe("message.received", on_message)
+    raw = f"<@{BOT}> 今天吃什么"
+    asyncio.run(env.dispatcher.dispatch(EventNormalizer.from_group(_msg(raw))))
+    assert [e.content for e in received] == [raw]
+    assert received[0].at_bot is True
+
+
+def test_bus_strips_prefix_even_when_command_matching_skipped(env_no_prefix):
+    """「不管开不开前缀」：command_prefix 为空时 / 是兜底前缀，总线仍剥；
+    前缀存在但命令匹配被 no_prefix 拦下时仍要剥（这是本契约的重点）。"""
+    received = []
+
+    async def on_message(ev):
+        received.append(ev)
+
+    env_no_prefix.bus.subscribe("message.received", on_message)
+    # env_no_prefix 的 command_prefix 已被置空 → "/" 作为兜底前缀仍剥掉
+    asyncio.run(env_no_prefix.dispatcher.dispatch(EventNormalizer.from_group(_msg("/menu"))))
+    assert [e.content for e in received] == ["menu"]
+    # 恢复前缀后：即便 no_prefix 配置没变（命令匹配走 prefix 分支），总线仍剥
+    env_no_prefix.dispatcher.settings = Settings(
+        command_prefix="/",
+        no_prefix=NoPrefixConfig(private=True, group_at=True, group_all=False),
+    )
+    received.clear()
+    asyncio.run(env_no_prefix.dispatcher.dispatch(EventNormalizer.from_group(_msg("/menu"))))
+    assert [e.content for e in received] == ["menu"]
 
 
 # ---------- mentions 拆分 ----------

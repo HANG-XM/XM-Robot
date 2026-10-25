@@ -23,26 +23,13 @@ log = get_logger("dispatcher")
 _INTERACTION_ACK_TYPES = (11, 12)
 
 
-# 消息开头连续的 @ 段。平台在「接收所有消息」的群里**不剥** @机器人 —— 实测
-# content = '<@4CAF125DA82FA9672D47A3C45BF95748> /menu'，事件是
-# GROUP_MESSAGE_CREATE，且全程没有 GROUP_AT_MESSAGE_CREATE。
-# 形态：'<@' + openid + '>'，@全体成员是 '<@all>'；全库没有 '<@!…>' 形态。
-_LEADING_MENTION = re.compile(r"^\s*<@([^>\s]{1,64})>\s*")
-
-
-def _split_leading_mentions(content: str) -> tuple[list[str], str]:
-    """拆出开头连续的 @ 段，返回 (openid 列表, 剥掉该段后的文本)。
-
-    只处理开头。正文中段的 @ 是命令参数（`/mute @某人 10`），剥掉会让 args 错位。
-    """
-    ids: list[str] = []
-    rest = content or ""
-    while True:
-        m = _LEADING_MENTION.match(rest)
-        if not m:
-            return ids, rest
-        ids.append(m.group(1))
-        rest = rest[m.end():]
+# 平台的 @ 段形态：'<@' + openid + '>'。平台在「接收所有消息」的群里**不剥**
+# @机器人 —— 实测 content = '<@4CAF…> /menu'，事件是 GROUP_MESSAGE_CREATE，
+# 且全程没有 GROUP_AT_MESSAGE_CREATE。
+# ★ '<@all>'（@全体成员）**不在此列**：不剥、也不算 @ 机器人（前瞻 (?!all>) 排除）。
+# findall 捕获 openid（供 at_bot 判定）；sub 用它删段，顺带吃掉段前一个空格
+# （防双空格：'转账 <@OBJ> 100' → '转账 100'），两端再由函数内 strip 收尾。
+_MENTION_TOKEN = re.compile(r" ?<@(?!all>)([^>\s]{1,64})>")
 
 
 def _is_bot_mention(oid: str, bot_ids: set[str], mention_ids: set[str]) -> bool:
@@ -56,20 +43,27 @@ def _is_bot_mention(oid: str, bot_ids: set[str], mention_ids: set[str]) -> bool:
     return oid in bot_ids or oid not in mention_ids
 
 
-def _strip_bot_leading_mentions(content: str, event: MessageEvent) -> tuple[str, bool]:
-    """剥掉开头的机器人 @ 段，返回 (新文本, 本条是否 @ 了机器人)。
+def _strip_bot_mentions(content: str, event: MessageEvent) -> tuple[str, bool]:
+    """剥掉**全部** @openid 段(开头连续段 + 正文中段)，不剥离(@all)，返回 (新文本, 本条是否 @ 了机器人)。
 
-    开头 @ 段里**至少有一个**是机器人时，整段剥掉（含夹在中间的人类 @）——
-    这样 `@小梦 @张三 /mute 10` 剥完是 `/mute 10`，目标仍在 `event.mentions` 里。
-    一个机器人都没有时原样返回，`@张三 /menu` 不会被误触发。
+    例：'<@机器人openid> / 你好 <@对象openid>' → ('/ 你好', True)
+        '<@机器人openid> <@对象openid> / 你好 <@对象openid>' → ('/ 你好', True)
+        '<@机器人openid> <@对象openid> / 转账 100 <@对象openid>' → ('/ 转账 100', True)
+        '<@对象openid> / 转账 100 <@对象openid>' → ('/ 转账 100', False)
+        '<@对象openid> / 转账 100 <@对象openid> <@机器人openid>' → ('/ 转账 100', True)
+    契约：**返回的文本不含任何 <@openid> 段（<@all> 原样保留）**；@ 到的人的信息
+    只走 event.mentions，插件不从文本里解析 @。
     """
-    ids, rest = _split_leading_mentions(content)
-    if not ids:
-        return content, False
-    bot_ids = set(event.bot_mentions or [])
-    mention_ids = set(event.mentions or [])
+    # 一遍 findall 收齐全部 @ 段的 openid（开头+中段都在内，句中 @ 机器人也算 at_bot）
+    ids = _MENTION_TOKEN.findall(content or "")
+    # 一遍 sub 删掉全部 @ 段（含 <@all>；顺带吃掉段前一个空格），再收掉两端空白。
+    # 只有「<@...>」平台形态才算 @ 段；用户手打的纯文本 '@张三' 不碰。
+    rest = _MENTION_TOKEN.sub("", content or "").strip()
+    bot_ids = set(event.bot_mentions or [])      # 平台明确标记 bot:True 的集合
+    mention_ids = set(event.mentions or [])      # 平台 mentions 全集（人类为主）
     at_bot = any(_is_bot_mention(oid, bot_ids, mention_ids) for oid in ids)
-    return (rest, True) if at_bot else (content, False)
+    # any() = 只要有一个 @ 的是机器人就算命中；判定规则见 _is_bot_mention 注释
+    return rest, at_bot
 
 
 @dataclass
@@ -101,15 +95,53 @@ class Dispatcher:
         reply_manager: ReplyManager,
         plugin_manager: Any = None,
         settings: Any = None,
+        blacklist: Any = None,
     ) -> None:
         self.bus = bus
         self.reply_manager = reply_manager
         self.plugin_manager = plugin_manager
         self.settings = settings
+        self.blacklist = blacklist
         self.framework: Any = None
 
     async def dispatch(self, event: MessageEvent) -> DispatchResult:
-        """分发消息事件，返回 DispatchResult（含命中命令、执行状态与失败原因）。"""
+        """分发消息事件，返回 DispatchResult（含命中命令、执行状态与失败原因）。
+
+        ══════════════════════════════════════════════════════════════════
+        【整段地图】一条消息从上到下走 8 站，没有循环、没有回调，
+        顺着往下读就是它的一生。以群里发「@小梦 /签到」为例：
+
+            安检    a0    是机器人自己发的吗？→ 是就丢弃，整段结束
+                    a0.5  发消息的人/群在黑名单吗？→ 当没看见，整段结束
+            识别    a1    剥掉全部「@小梦」段（开头 + 正文中段；<@all> 原样保留）
+                          → body   = 剥完 @ 的干净正文，如 '/签到'
+                          → at_bot = 这条 @ 了机器人吗（开头或句中 @ 都算）
+            记账    a     给 msg_id 建「被动回复额度」
+                          （QQ 平台限制：凭这条消息最多被动回复 4~5 条）
+                    b     把【原文】写进 messages 表
+                          （消息流里显示用户原话 '@小梦 /签到' 靠它）
+            加工    c     算命令前缀、剥掉它 → 发到总线
+                          （订阅消息的插件走这条路：ai_reply / 鲸鱼 AI 在这里）
+            命令路  d     拿 body 去命令注册表匹配，命中才有下面三站
+                          （命令插件走这条路：xm 的签到/背包/商店在这里）
+                    e1    再剥一次前缀，造出插件工具包 ctx
+                    f     权限检查
+                    g     执行命令本体
+        ══════════════════════════════════════════════════════════════════
+
+        【读懂全部 if 的钥匙】整段代码每个分支只围绕三个变量：
+            at_bot —— 这条 @ 机器人了吗？            （a1 算出，后面只读）
+            prefix —— 命令前缀是什么？                （c 段算一遍，d 段又算一遍）
+            parsed —— 按前缀解析出的「命令名+参数」在注册表里有吗？（d 查出）
+
+        【已知毛边（如实标注，改不改等拍板）】
+            ★「剥前缀」这件事在 3 处各做了一遍：
+                c 段  —— 给总线剥（决定 ai_reply 收到什么）
+                d 段  —— slash_fallback 先按配置解析、失败再按 '/' 重试（两次试错）
+                e1 段 —— 给命令体再剥一次（和 c 剥的是同一个前缀）
+              三处的规则几乎一样但不共享结果，这是本函数「看起来乱」的唯一根源；
+              其余 7 站都是直线，顺着读即可。
+        """
         # a0. 机器人自己发的消息整条丢弃：不建回复上下文、不写库、不发布总线、
         #     不匹配命令。platform 在 author 里给了 bot 标记（实测本机库里就有别的
         #     机器人被当普通消息入库，随后被违禁词扫到）。
@@ -117,19 +149,45 @@ class Dispatcher:
             log.debug("丢弃机器人消息：user={} event={}", event.user_openid, event.event_type)
             return DispatchResult()
 
-        # a1. 判定本条是否 @ 了机器人，并算出「剥掉开头 @ 段」后的文本。
-        #     写库与总线仍用原文（只把 at_bot 补进事件），只有命令体用它。
-        body, at_bot = _strip_bot_leading_mentions(event.content, event)
+        # a0.5 黑名单命中：整条消息按「不存在」处理——不建上下文、不写库、不进总线、
+        #     不匹配命令；仅**首次**命中回一条被动提醒（已提醒状态持久化，重启不重复）。
+        if self.blacklist is not None:
+            blocked_id = self.blacklist.hit(event.user_openid, event.group_openid)
+            if blocked_id:
+                log.info("黑名单命中，忽略消息：id={} user={} event={}", blocked_id, event.user_openid, event.event_type)
+                await self._notify_blacklisted(event, blocked_id)
+                return DispatchResult(error=f"已拉黑：{blocked_id}")
+
+        # a1. 判定本条是否 @ 了机器人，并算出「剥掉全部 @ 段」后的文本（2026-10-24
+        #     契约：文本零 @，@ 到的人的信息只走 event.mentions，插件不解析文本）。
+        #     写库（b 段）仍用原文；命令匹配（d/e1）用 body。
+        #     已知毛边：总线（c 段）只在消息带前缀时发剥净文本，不带前缀时发的
+        #     还是原文（含 @ 段）——待前缀处理时一并收口。
+        #
+        #     两个产出的含义（后面 8 站全靠它们）：
+        #       body   —— 剥完全部 @ 段的正文。例：'<@机器人ID> /签到 <@某人ID>'
+        #                  → '/签到'。注意：命令前缀 '/' 还没剥，要到 c/d 段才剥
+        #       at_bot —— 这条消息 @ 了机器人吗（开头或句中 @ 都算；<@all> 不算）。
+        #                  '@张三 /menu' 这种 @ 的是真人 → at_bot=False，
+        #                  落进 d 段 _should_match_command 的 group_all 分支：
+        #                  只开 group_at 的配置不响应命令，group_at 语义由分链保住
+        body, at_bot = _strip_bot_mentions(event.content, event)
+        # 平台在「官方 @ 消息」事件（GROUP_AT_MESSAGE_CREATE）里已替我们剥掉开头
+        # @机器人 段——剥不到它，所以这种事件类型直接认定 at_bot=True
+        #（中段的 @ 段仍会由 _strip_bot_mentions 删掉）
         if event.event_type == EVENT_GROUP_AT:
             at_bot = True
-        if at_bot:
-            log.debug("@ 剥离：{!r} -> {!r}", event.content, body)
+        # 把 at_bot 补回事件对象：总线订阅方（ai_reply 等）靠它判断「要不要理这条」
         event = replace(event, at_bot=at_bot)
 
         # a. 创建被动回复上下文（决定该 msg_id 的可用次数与有效期）
+        #    QQ 规矩：机器人想回话，必须凭「触发消息的 id」，且一条消息最多回 4~5 条。
+        #    这里就是给这条消息「发额度」。后面任何插件调 ctx.reply 都在花这个额度。
         self.reply_manager.create_context(event.msg_id, event.event_type, event.message_scene)
 
         # b. 写入 messages 表（历史回填数据源；DB 未初始化/写库失败不影响分发）
+        #    注意存的是 event.content = 平台原文（带 @ 段）——消息流显示用户原话。
+        #    写库失败只警告不中断：聊天机器人不该因为数据库挂了就连消息都不分发。
         try:
             from qqbot.storage import models as storage_models
             from qqbot.storage.db import get_session
@@ -142,43 +200,110 @@ class Dispatcher:
                     group_openid=event.group_openid,
                     content=event.content,
                     message_type=event.message_type,
+                    direction="in",
                     timestamp=event.timestamp,
                 ))
                 session.commit()
         except Exception:
             log.warning("消息写库失败（不影响分发）", exc_info=True)
 
-        # c. 发布到总线（WebSocket 推送器订阅 message.received）
-        await self.bus.publish("message.received", event)
+        # c. 发布到总线（WebSocket 推送器订阅 message.received）。（AI 的路）
+        #    不管命令匹配开没开（no_prefix 等配置），
+        #    消息开头（settings.command_prefix，默认'/'）剥离掉再传给插件
+        #    messages 表仍存原文（消息流要显示用户原话），命令匹配不受影响。
+        #
+        #    ── 逐行拆解（★ 这里是「重复」的第一处：prefix 在这算第 1 遍）──
+        #    总线 = 一个「大喇叭」：谁订阅了 message.received，谁就能听到每条消息。
+        #    ai_reply（鲸鱼 AI）不注册命令，它就是靠听这个喇叭干活的。
 
-        # d. 按规则判断是否尝试匹配命令
+        bus_event = event
+        # 取配置里设定的命令前缀（机器人设定页那个「命令前缀」输入框）；没配置就是空'/'
+        prefix = getattr(self.settings, "command_prefix", "/")
+
+        # 消息真的以这个前缀开头 → 发到总线前把它剥掉，
+        # 订阅插件听到的是 '/' 之后的文本。例：'/签到' → '签到'
+        if prefix and body.startswith(prefix):
+            bus_event = replace(event, content=body[len(prefix):].lstrip())
+
+        # 真正广播。注意：消息不带任何前缀时 bus_event == event，总线上是【原文】——
+        # 「带前缀发剥好的 / 不带前缀发原文」这个混合态，就是读起来别扭的地方
+        await self.bus.publish("message.received", bus_event)
+
+        # d. 按规则判断是否尝试匹配命令（插件的路）
+        #    走到这说明总线已经广播完了。总线（AI 的路）和命令匹配（插件的路）
+        #    互不干扰：AI 爱答不答，不影响命令要不要执行，反之亦然。
         if self.plugin_manager is None or self.settings is None:
             return DispatchResult()
+        # 该不该试命令匹配？规则在 _should_match_command（文件末尾）：
+        #   配了前缀 → 永远试；
+        #   没配前缀 → 看 no_prefix 配置（私聊开不开 / 群里 @ 开不开 / 群里全量开不开）
         if not self._should_match_command(event, at_bot):
             return DispatchResult()
 
+        # 「/ 兜底前缀」：机器人设定没配前缀（no_prefix 模式）或配的不是 / 时，
+        # 以 / 开头的消息仍按「/ 是命令前缀」再解析一次
+        # 判据是「首词不是已注册命令」才重试，裸命令（不带 /）的匹配不受影响。
+        #
+        #    ── 逐行拆解（★ 这里是「重复」的第二处：parse 试错两次）──
+        #    parse(文本, 前缀) 的行为：文本以前缀开头 → 返回 (命令名, 参数)；
+        #    不以前缀开头 → 返回 None。命令名必须和注册表里的对上才算命中。
+        slash_fallback = False
+        # 第 1 次尝试：按【配置的前缀】解析。例：前缀='/'，'/签到' → ('签到', [])
         parsed = parse(body, self.settings.command_prefix)
+        # 三个条件同时成立才重试：
+        #   ① 第 1 次没解析出来，或解析出的命令名注册表里没有（试错失败）
+        #   ② 消息以 / 开头
+        #   ③ 配置的前缀不是 '/' 本身（否则重试也是白试）
+        if (
+            (parsed is None or self.plugin_manager.command_registry.find(parsed[0]) is None)
+            and body.startswith("/")
+            and self.settings.command_prefix != "/"
+        ):
+            # 第 2 次尝试：把 '/' 当前缀再解析一次。例：'/签到' → ('签到', [])
+            cand = parse(body, "/")
+            # 这次必须真命中注册表才采纳——防止把 '/乱打的' 误当成命令
+            if cand is not None and self.plugin_manager.command_registry.find(cand[0]) is not None:
+                parsed = cand
+                # 留个标记给 e1：命中的命令是靠 '/' 兜底解析的（e1 剥斜杠要用）
+                slash_fallback = True
+        # 两次都解析不出来 → 不是命令，结束（总线已经广播过了，AI 该答的会答）
         if parsed is None:
             return DispatchResult()
         name, args = parsed
 
+        # 按命令名查注册表（所有插件启动时把自己注册的命令都登记在这）
         cmd = self.plugin_manager.command_registry.find(name)
         if cmd is None:
+            # 没这个命令。只有 debug 级日志——所以真机上「/乱打的」没反应时
+            # INFO 日志里什么都看不到（这是历史行为，要不要升级成 INFO 等拍板）
             log.debug("未匹配的命令：{}", name)
             return DispatchResult()
+        # 命令存在但它的插件被停用了 → 也不执行
         if not self.plugin_manager.is_enabled(cmd.plugin_name):
             log.info("插件已禁用，跳过命令：plugin={} command={}", cmd.plugin_name, name)
             return DispatchResult(error=f"插件已禁用：{cmd.plugin_name}")
 
         # e. 构造插件上下文
+        #    ctx = 塞给插件命令处理函数的「全套工具包」，包括：
+        #    看到的消息文本、平台原文、命令参数、插件自己的配置、回复方法 reply()。
         plugin = self.plugin_manager.plugins.get(cmd.plugin_name)
         declared = getattr(plugin, "permissions", []) if plugin else []
-        # e1. 命中命令后，插件看到的是「无 @机器人、无前缀」的命令体（保留命令名）。
+        # e1. 命中命令后，插件看到的是「无任何 @ 段、无前缀」的命令体（保留命令名）。
+        #     @ 段在 a1 已全部剥掉（2026-10-24 契约），这里只剩前缀要剥。
         #     未命中命令的消息走不到这里，也就不会创建副本。
+        #
+        #    ── 逐行拆解（★ 这里是「重复」的第三处：再剥一次前缀）──
+        #    c 段给总线剥过一遍前缀，这里给命令插件再剥一遍——剥的是同一个前缀，
+        #    但因为总线事件和命令体是两条路，各剥各的，代码就长成了两份。
         prefix = self.settings.command_prefix
         command_body = body.strip()
+        # 情形一：按配置前缀命中的（前缀='/'，消息='/签到'）→ 剥掉 '/'
         if prefix and command_body.startswith(prefix):
             command_body = command_body[len(prefix):].lstrip()
+        elif slash_fallback and command_body.startswith("/"):
+            # 情形二：经 d 段「/ 兜底」命中的 → 同样把斜杠剥掉，插件看到的才是纯命令体
+            command_body = command_body[1:].lstrip()
+        # 两种情形殊途同归：插件 ctx 里看到的都是 '签到'（不带 @、不带 /）
         ctx = PluginContext(
             event=replace(event, content=command_body),
             framework=self.framework,
@@ -187,6 +312,8 @@ class Dispatcher:
         )
         # PluginContext.__init__ 用 event.content 填 raw_content，而上面传进去的
         # event 已是命令体 —— 补回原文，否则插件再也拿不到平台原文。
+        # （所以插件里有三个东西：ctx.event.content=命令体、ctx.raw_content=原文、
+        #   ctx.args=参数拆好的列表）
         ctx.raw_content = event.content
         ctx.args = args
         # 注入插件配置（toml 默认值 + KV 覆盖，由 PluginManager 合并）
@@ -212,6 +339,30 @@ class Dispatcher:
             await publish_notify(self.bus, "plugin_error", "插件执行异常", f"{cmd.plugin_name}/{name}: {e!r}")
             return DispatchResult(matched=cmd.name, sent=False, error=str(e))
         return DispatchResult(matched=cmd.name, sent=True)
+
+    async def _notify_blacklisted(self, event: MessageEvent, blocked_id: str) -> None:
+        """黑名单首次命中的被动提醒：只发一次（状态在 Blacklist 里持久化）。
+
+        提醒本身就是一条被动回复，所以这里要为该 msg_id 建回复上下文；
+        发送失败只记日志——黑名单消息的主流程是「忽略」，提醒失败不能改变这一点。
+        """
+        if not self.blacklist.consume_notify(blocked_id):
+            return
+        text = (
+            "本群已被拉黑，小梦不再处理本群的消息。"
+            if blocked_id == event.group_openid
+            else "你已被拉黑，小梦不再处理你的消息。"
+        )
+        self.reply_manager.create_context(event.msg_id, event.event_type, event.message_scene)
+        sender = getattr(self.framework, "sender", None)
+        if sender is None:
+            log.warning("黑名单提醒未发送（sender 未就绪）：id={}", blocked_id)
+            return
+        try:
+            await sender.reply(event, text)
+            log.info("黑名单首次提醒已发送：id={}", blocked_id)
+        except Exception:
+            log.warning("黑名单提醒发送失败（不重试）：id={}", blocked_id, exc_info=True)
 
     async def dispatch_event(self, event: Any) -> None:
         """分发**非消息事件**（群成员进出 / 机器人入退群 / 申请加群 / 好友变化 /

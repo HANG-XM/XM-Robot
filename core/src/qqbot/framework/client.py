@@ -55,18 +55,20 @@ class QQBotClient(botpy.Client):
         log.exception("事件处理异常：{}", event_method)
 
     async def on_c2c_message_create(self, message):
-        log.info("收到单聊消息：msg_id={} 内容={}", message.id, (message.content or "")[:50])
+        # 逐消息日志一律 DEBUG：忙碌大群每秒 2~3 条，INFO 级会把日志页刷成
+        # 「同样的行重复几十次」（消息本身已入库，消息页可见）
+        log.debug("收到单聊消息：msg_id={} 内容={}", message.id, (message.content or "")[:50])
         await self.dispatcher.dispatch(EventNormalizer.from_c2c(message))
 
     async def on_group_at_message_create(self, message):
-        log.info(
+        log.debug(
             "收到群聊@消息：群={} msg_id={} 内容={}",
             message.group_openid, message.id, (message.content or "")[:50],
         )
         await self.dispatcher.dispatch(EventNormalizer.from_group_at(message))
 
     async def on_group_message_create(self, message):
-        log.info(
+        log.debug(
             "收到群聊消息（全量）：群={} msg_id={} 内容={}",
             message.group_openid, message.id, (message.content or "")[:50],
         )
