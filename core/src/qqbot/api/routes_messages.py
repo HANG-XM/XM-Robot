@@ -32,6 +32,7 @@ async def recent_messages(limit: int = Query(default=100, ge=1, le=500)) -> dict
                     "group_openid": r.group_openid,
                     "content": r.content,
                     "message_type": r.message_type,
+                    "direction": r.direction,
                     "message_scene": scene_from_event_type(r.event_type, r.group_openid),
                     "timestamp": r.timestamp,
                 }

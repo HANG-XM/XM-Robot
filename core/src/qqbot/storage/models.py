@@ -86,5 +86,8 @@ class Message(SQLModel, table=True):
     group_openid: str | None = None
     content: str = ""
     message_type: int = 0
+    # 消息方向：in = 收到的（dispatcher 写入），out = 发出的（sender 成功出口写入）。
+    # 老库经 _ensure_message_columns 补列时 DEFAULT 'in' —— 现存行全部是收到的，语义正好。
+    direction: str = Field(default="in")
     timestamp: int = Field(default_factory=_now)  # 消息事件时间戳（秒）
     created_at: int = Field(default_factory=_now)  # 入库时间戳（秒）

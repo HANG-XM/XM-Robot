@@ -4,6 +4,7 @@
 - 不做本地频控：失败（含平台 40034128/429）交由调用方/插件处理
 """
 
+import time
 from typing import Any
 
 from botpy.errors import ApiError
@@ -38,9 +39,11 @@ def event_scene(event: Any) -> str:
 class MessageSender:
     """被动回复发送器。"""
 
-    def __init__(self, api: Any, reply_manager: ReplyManager) -> None:
+    def __init__(self, api: Any, reply_manager: ReplyManager, bus: Any = None) -> None:
         self.api = api
         self.reply_manager = reply_manager
+        # EventBus：发送成功后写库 + 广播 message.sent（app 组装时注入，可为 None）
+        self.bus = bus
 
     def set_api(self, api: Any) -> None:
         """客户端就绪后注入 botpy BotAPI。"""
@@ -107,7 +110,7 @@ class MessageSender:
 
         try:
             if event_scene(event) == "c2c":
-                return await self.api.post_c2c_message(
+                result = await self.api.post_c2c_message(
                     openid=event.user_openid,
                     msg_type=msg_type,
                     content=content,
@@ -118,17 +121,18 @@ class MessageSender:
                     event_id=event_id,
                     msg_seq=msg_seq if msg_id else None,
                 )
-            return await self.api.post_group_message(
-                group_openid=event.group_openid,
-                msg_type=msg_type,
-                content=content,
-                markdown=markdown,
-                media=media,
-                keyboard=keyboard,
-                msg_id=msg_id,
-                event_id=event_id,
-                msg_seq=msg_seq if msg_id else None,
-            )
+            else:
+                result = await self.api.post_group_message(
+                    group_openid=event.group_openid,
+                    msg_type=msg_type,
+                    content=content,
+                    markdown=markdown,
+                    media=media,
+                    keyboard=keyboard,
+                    msg_id=msg_id,
+                    event_id=event_id,
+                    msg_seq=msg_seq if msg_id else None,
+                )
         except ApiError as e:
             if e.code == 40034128:
                 # 平台判定被动回复超限：转为框架异常，交由插件处理
@@ -143,3 +147,41 @@ class MessageSender:
                     event_scene(event), msg_id, msg_seq,
                 )
             raise
+        await self._record_sent(event, msg_id, msg_type, content, markdown)
+        return result
+
+    async def _record_sent(self, event: Any, msg_id: str | None, msg_type: int,
+                     content: str | None, markdown: dict | None) -> None:
+        """发送成功后记录「发出」行：写 messages 表（direction=out）+ 广播 message.sent。
+
+        只在 _post 成功出口调用 —— 失败的消息不入库（库里只留真实发出去的）。
+        两个副作用都各自兜底：写库失败/总线异常只记日志，绝不影响发送结果本身。
+        """
+        sent_content = content or ""
+        if markdown and markdown.get("content"):
+            sent_content = markdown["content"]
+        payload = {
+            "msg_id": msg_id or "",
+            "event_type": "",
+            "user_openid": getattr(event, "user_openid", None),
+            "group_openid": getattr(event, "group_openid", None),
+            "content": sent_content,
+            "message_type": msg_type,
+            "direction": "out",
+            "message_scene": event_scene(event),
+            "timestamp": int(time.time()),
+        }
+        try:
+            from qqbot.storage import models as storage_models
+            from qqbot.storage.db import get_session
+
+            with get_session() as session:
+                session.add(storage_models.Message(**payload))
+                session.commit()
+        except Exception:
+            log.warning("发送消息写库失败（不影响发送）", exc_info=True)
+        if self.bus is not None:
+            try:
+                await self.bus.publish("message.sent", payload)
+            except Exception:
+                log.warning("message.sent 总线广播失败（不影响发送）", exc_info=True)

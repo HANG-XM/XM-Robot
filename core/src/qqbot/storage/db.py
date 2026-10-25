@@ -19,6 +19,7 @@ _MESSAGE_MIGRATIONS: dict[str, str] = {
     "event_type": "VARCHAR DEFAULT ''",
     "message_type": "INTEGER DEFAULT 0",
     "timestamp": "INTEGER DEFAULT 0",
+    "direction": "VARCHAR DEFAULT 'in'",
 }
 
 
