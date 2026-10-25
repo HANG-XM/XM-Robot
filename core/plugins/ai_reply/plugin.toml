@@ -1,0 +1,37 @@
+[plugin]
+name = "ai_reply"
+version = "0.2.3"
+description = "示例插件：@机器人即问，接 OpenAI 兼容接口（默认 DeepSeek）回答"
+
+[permissions]
+require = ["reply"]
+
+[config]
+# OpenAI 兼容接口地址（不带 /chat/completions 尾巴）。换智谱/Kimi/通义只改这里。
+base_url = "https://api.deepseek.com"
+model = "deepseek-chat"
+# 在这里填你的 API Key（留空时插件会用一句话告诉你还没配置，不会静默失败）
+api_key = ""
+# 随消息一起发给模型的系统提示词
+system_prompt = "你是 QQ 群里的助手小梦，回答简洁口语化，不超过 300 字。"
+# 每个会话最多保留多少条历史（user+assistant 合计），超出丢最旧的；0 = 不带记忆
+max_history = 6
+# 调用接口的超时秒数
+timeout_seconds = 30
+# 命令前缀补充（主前缀以机器人设定的 command_prefix 为准，这里只是兜底）。
+# 前缀开头的消息会先剥掉前缀：首词是已注册命令 → 让路给命令系统；
+# 不是任何命令 → 剥掉前缀后由 AI 兜底回答（不再静默忽略）。
+ignore_prefix = "/"
+# 私聊是否直接回复（true = 单聊里任何非命令消息都当提问，无需 @；默认关）
+reply_private = false
+# 每个会话累计最多回复多少条消息（0 = 不限制）：群按群 openid、私聊按用户
+# openid 各自计数。计数**永久存库**，重启/热重载不清零；发满后停发所有回复，
+# 并紧接着补发一次告别语。
+group_limit = 20
+# 配额白名单：群 openid / 用户 openid 混填，命中的会话**不受上限限制**
+# （不计数、不停发、无告别语）。改动后保存配置即热生效。
+whitelist = []
+# 达到上限后向该会话发送的一次性告别语（发送成功才置「已发」标记，失败会重试）
+group_limit_message = """呜，鲸鲸这边收到一个坏消息：小鲸鱼现在被禁止QQAIGC了，暂时只能最后冒个泡。
+不是鲸鲸不想游出来，是这次真的被拦住了，而且鲸鲸的 token 饭票也见底了，暂时没有钱继续付 token……大家先别急。鲸鲸不私加好友，免得给大家添麻烦。
+大白饭先欠着，token也省着用，鲸鲸先默默潜水了。"""
