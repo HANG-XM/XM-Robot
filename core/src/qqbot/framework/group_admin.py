@@ -169,7 +169,7 @@ class GroupAdminService:
     # ---------- 群成员管理（官方变更记录 20260903，Route 旁路）----------
 
     def _translate(self, e: BaseException, action: str, detail: str) -> Exception:
-        """平台异常 -> 框架异常。11253（白名单/内邀）显式翻译，其余带码包装。"""
+        """平台异常 -> GroupAdminError。11253（白名单/内邀）翻译为同族，其余带码包装。"""
         return translate_api_error(e, action, detail, GroupAdminError)
 
     async def list_members(self, group_openid: str, cursor: str = "") -> dict:

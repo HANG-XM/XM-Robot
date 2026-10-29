@@ -161,8 +161,8 @@ class Dispatcher:
         # a1. 判定本条是否 @ 了机器人，并算出「剥掉全部 @ 段」后的文本（2026-10-24
         #     契约：文本零 @，@ 到的人的信息只走 event.mentions，插件不解析文本）。
         #     写库（b 段）仍用原文；命令匹配（d/e1）用 body。
-        #     已知毛边：总线（c 段）只在消息带前缀时发剥净文本，不带前缀时发的
-        #     还是原文（含 @ 段）——待前缀处理时一并收口。
+        #     已知毛边：总线（c 段）在消息「既不带配置前缀也不带 /」时发的
+        #     仍是原文（含 @ 段）；带前缀（含 / 兜底）的消息发的是剥净文本。
         #
         #     两个产出的含义（后面 8 站全靠它们）：
         #       body   —— 剥完全部 @ 段的正文。例：'<@机器人ID> /签到 <@某人ID>'
@@ -208,8 +208,8 @@ class Dispatcher:
             log.warning("消息写库失败（不影响分发）", exc_info=True)
 
         # c. 发布到总线（WebSocket 推送器订阅 message.received）。（AI 的路）
-        #    不管命令匹配开没开（no_prefix 等配置），
-        #    消息开头（settings.command_prefix，默认'/'）剥离掉再传给插件
+        #    消息以配置前缀（command_prefix，默认'/'）或兜底 '/' 开头时，
+        #    剥掉前缀再传给插件；两者都不带时发原文。
         #    messages 表仍存原文（消息流要显示用户原话），命令匹配不受影响。
         #
         #    ── 逐行拆解（★ 这里是「重复」的第一处：prefix 在这算第 1 遍）──
@@ -224,9 +224,14 @@ class Dispatcher:
         # 订阅插件听到的是 '/' 之后的文本。例：'/签到' → '签到'
         if prefix and body.startswith(prefix):
             bus_event = replace(event, content=body[len(prefix):].lstrip())
+        elif self.settings.command_prefix != "/" and body.startswith("/"):
+            # 「/ 兜底前缀」（0.3.11 契约，0.3.18 补全实现）：没配前缀（或配的
+            # 不是 /）时，/ 开头的消息总线同样把斜杠剥掉——和命令路的 slash
+            # 兜底同一语义，订阅插件听到的是 '/' 之后的文本。例：'/menu' → 'menu'
+            bus_event = replace(event, content=body[1:].lstrip())
 
-        # 真正广播。注意：消息不带任何前缀时 bus_event == event，总线上是【原文】——
-        # 「带前缀发剥好的 / 不带前缀发原文」这个混合态，就是读起来别扭的地方
+        # 真正广播。注意：消息既不带配置前缀也不带 / 时 bus_event == event，
+        # 总线上是【原文】；messages 表仍存原文（消息流要显示用户原话）
         await self.bus.publish("message.received", bus_event)
 
         # d. 按规则判断是否尝试匹配命令（插件的路）

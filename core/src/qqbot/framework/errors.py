@@ -74,7 +74,8 @@ def err_code(e: BaseException) -> str:
 def translate_api_error(
     e: BaseException, action: str, detail: str, error_cls: type[Exception]
 ) -> Exception:
-    """平台异常 -> 框架异常。11253（白名单/内邀）显式翻译，其余带码包装。"""
+    """平台异常 -> 框架异常。11253（白名单/内邀）翻译为**调用方声明的异常类**
+    （插件 `except GroupAdminError` / `except MenuPanelError` 能捕到），其余带码包装。"""
     if (getattr(e, "code", 0) or 0) == WHITELIST_REQUIRED_CODE:
-        return QQBotFrameworkError(WHITELIST_REQUIRED_MESSAGE)
+        return error_cls(WHITELIST_REQUIRED_MESSAGE)
     return error_cls(f"{action}失败(平台 {err_code(e)})：{detail}")

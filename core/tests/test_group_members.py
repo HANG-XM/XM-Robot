@@ -13,7 +13,6 @@ from botpy.errors import ApiError, ForbiddenError
 from qqbot.framework.errors import (
     WHITELIST_REQUIRED_MESSAGE,
     GroupAdminError,
-    QQBotFrameworkError,
 )
 from qqbot.framework.group_admin import GroupAdminService
 
@@ -125,11 +124,11 @@ def test_batch_remove_empty_raises():
 
 
 def test_batch_remove_11253_translated():
-    """11253 -> 显式翻译的 QQBotFrameworkError，原文码保留在消息里。"""
+    """11253 -> GroupAdminError（声明类），白名单文案原样保留。"""
     svc, _ = make_service(results=[ApiError("not invited", 11253)])
-    with pytest.raises(QQBotFrameworkError) as excinfo:
+    with pytest.raises(GroupAdminError) as excinfo:
         asyncio.run(svc.batch_remove("G1", ["A"]))
-    assert type(excinfo.value) is QQBotFrameworkError  # 不是 GroupAdminError 包装
+    assert type(excinfo.value) is GroupAdminError  # 声明的子类，不是基类
     assert str(excinfo.value) == WHITELIST_REQUIRED_MESSAGE
     assert "11253" in str(excinfo.value)
 
@@ -185,7 +184,7 @@ def test_blacklist_empty_raises():
 
 def test_blacklist_11253_translated():
     svc, _ = make_service(results=[ApiError("not invited", 11253)])
-    with pytest.raises(QQBotFrameworkError, match="11253"):
+    with pytest.raises(GroupAdminError, match="11253"):
         asyncio.run(svc.blacklist_add("G1", ["A"]))
 
 

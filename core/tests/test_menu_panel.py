@@ -14,7 +14,6 @@ from botpy.errors import ApiError
 from qqbot.framework.errors import (
     WHITELIST_REQUIRED_MESSAGE,
     MenuPanelError,
-    QQBotFrameworkError,
 )
 from qqbot.framework.menu_panel import MenuPanelService
 
@@ -186,11 +185,11 @@ def test_delete_panel_route():
 # ---------- 异常路径 ----------
 
 def test_11253_translated_exact():
-    """11253 -> 显式翻译的 QQBotFrameworkError（不是 MenuPanelError 包装）。"""
+    """11253 -> MenuPanelError（声明类），白名单文案原样保留。"""
     svc, _ = make_service(results=[ApiError("not invited", 11253)])
-    with pytest.raises(QQBotFrameworkError) as excinfo:
+    with pytest.raises(MenuPanelError) as excinfo:
         asyncio.run(svc.set_menu(OFFICIAL_MENU))
-    assert type(excinfo.value) is QQBotFrameworkError
+    assert type(excinfo.value) is MenuPanelError
     assert str(excinfo.value) == WHITELIST_REQUIRED_MESSAGE
 
 
