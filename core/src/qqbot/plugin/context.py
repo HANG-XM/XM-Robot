@@ -146,6 +146,28 @@ class PluginContext:
         self._require_reply_credential()
         return await self.framework.rich_media.upload_and_send(self, file_path, file_type)
 
+    async def reply_card(
+        self, title: str, description: str, url: str, pic_url: str
+    ) -> Any:
+        """图文卡片被动回复（msg_type=8，群聊单聊都支持，官方 20261028）。
+
+        卡片固定四字段、无按钮无自定义样式，适合「公告 / 攻略链接 / 活动推送」。
+        更丰富的内容（图 + 按钮 + 自定义排版）用 `reply_markdown()`。
+
+        Args:
+            title: 1–50 字符。
+            description: 1–200 字符。
+            url: 点击跳转链接，**必须 https**，≤1024 字符。
+            pic_url: 封面图，**必须 https**，≤1024 字符。
+
+        Raises:
+            ValueError: 字段缺失/超长/非 https（本地先拦，省一次必然失败的请求）。
+        """
+        self._require_reply_credential()
+        return await self.framework.sender.reply_card(
+            self.event, title, description, url, pic_url
+        )
+
     async def typing(self, input_second: int = 10) -> Any:
         """单聊「输入中」状态（msg_type=6，仅 C2C 支持）。"""
         if getattr(self.event, "message_scene", None) != "c2c":

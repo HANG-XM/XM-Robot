@@ -19,6 +19,14 @@ const timeText = computed(() =>
   new Date(props.msg.timestamp * 1000).toLocaleTimeString("zh-CN")
 );
 
+// content 为空的媒体类消息给个占位文案：7=富媒体，8=图文卡片。
+// （8 正常情况下 sender 会记成「[图文卡片] 标题」，这里只是兜底老数据/异常路径）
+const emptyLabel = computed(() => {
+  if (props.msg.message_type === 7) return "[媒体消息]";
+  if (props.msg.message_type === 8) return "[图文卡片]";
+  return "";
+});
+
 // ---------- 右键菜单 ----------
 // 菜单状态与渲染在共享层（ctxMenu.js / CtxMenu.vue）：任何时刻最多一个菜单
 // 开着，页面级只挂一个「点空白收菜单」监听。气泡只负责打开，不碰 window。
@@ -35,7 +43,7 @@ function onContextMenu(e) {
         <span class="scene">{{ sceneText }}</span>
         <span class="time">{{ timeText }}</span>
       </div>
-      <div class="content">{{ msg.content || (msg.message_type === 7 ? "[媒体消息]" : "") }}</div>
+      <div class="content">{{ msg.content || emptyLabel }}</div>
     </div>
   </div>
 </template>

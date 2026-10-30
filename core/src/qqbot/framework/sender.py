@@ -2,14 +2,21 @@
 
 - 自动携带被动凭据（msg_id 优先，事件型用 event_id）与 msg_seq（插件禁止手写）
 - 不做本地频控：失败（含平台 40034128/429）交由调用方/插件处理
+
+图文卡片（msg_type=8）走 Route 旁路：botpy 1.0.2 的 `post_group_message` /
+`post_c2c_message` 没有 `card` 形参（官方 20261028 才加的能力），只能自己拼
+`/v2/{groups|users}/{id}/messages` 请求体 —— 与素材管理同一手法，鉴权/token/
+域名仍由 botpy 的 `_http` 负责，不重写 HTTP 层。
 """
 
 import time
 from typing import Any
 
 from botpy.errors import ApiError
+from botpy.http import Route
 
-from qqbot.framework.errors import ReplyExhaustedError
+from qqbot.framework.card import build_card
+from qqbot.framework.errors import QQBotFrameworkError, ReplyExhaustedError, err_code
 from qqbot.framework.normalizer import MessageEvent
 from qqbot.framework.reply_manager import ReplyManager
 from qqbot.logging import get_logger
@@ -79,6 +86,24 @@ class MessageSender:
         msg_seq = self._next_seq(event)
         return await self._post(event, msg_seq, msg_type=7, media={"file_info": file_info})
 
+    async def reply_card(
+        self,
+        event: MessageEvent,
+        title: str,
+        description: str,
+        url: str,
+        pic_url: str,
+    ) -> Any:
+        """图文卡片被动回复（msg_type=8）。四字段全部必填，校验见 `build_card()`。
+
+        官方 20261028 新增，群聊与单聊都支持。**注意**：`url` / `pic_url` 必须是
+        公网可访问的 https 链接，本地图片请先上传（素材管理的 `qqbot-media://` 能否
+        用于 `pic_url` 官方未写明，本地先按「必须 https」拦）。
+        """
+        card = build_card(title, description, url, pic_url)
+        msg_seq = self._next_seq(event)
+        return await self._post(event, msg_seq, msg_type=8, card=card)
+
     def _next_seq(self, event: Any) -> int:
         """取下一个 msg_seq；None 表示超限或过期，直接抛 ReplyExhaustedError，不再重试。"""
         key = reply_credential(event)
@@ -99,6 +124,7 @@ class MessageSender:
         markdown: dict | None = None,
         media: dict | None = None,
         keyboard: dict | None = None,
+        card: dict | None = None,
     ) -> Any:
         if self.api is None:
             raise RuntimeError("BotAPI 尚未注入，无法发送消息")
@@ -108,57 +134,120 @@ class MessageSender:
         msg_id = getattr(event, "msg_id", "") or None
         event_id = None if msg_id else (getattr(event, "event_id", "") or None)
 
+        if card is not None:
+            # msg_type=8：botpy 无 card 形参，走 Route 旁路（见模块 docstring）
+            result = await self._post_card(event, card, msg_id, event_id, msg_seq)
+        else:
+            try:
+                if event_scene(event) == "c2c":
+                    result = await self.api.post_c2c_message(
+                        openid=event.user_openid,
+                        msg_type=msg_type,
+                        content=content,
+                        markdown=markdown,
+                        media=media,
+                        keyboard=keyboard,
+                        msg_id=msg_id,
+                        event_id=event_id,
+                        msg_seq=msg_seq if msg_id else None,
+                    )
+                else:
+                    result = await self.api.post_group_message(
+                        group_openid=event.group_openid,
+                        msg_type=msg_type,
+                        content=content,
+                        markdown=markdown,
+                        media=media,
+                        keyboard=keyboard,
+                        msg_id=msg_id,
+                        event_id=event_id,
+                        msg_seq=msg_seq if msg_id else None,
+                    )
+            except ApiError as e:
+                if e.code == 40034128:
+                    # 平台判定被动回复超限：转为框架异常，交由插件处理
+                    raise ReplyExhaustedError(
+                        f"平台判定被动回复超限(40034128)：credential={reply_credential(event)}"
+                        f" msg_seq={msg_seq}"
+                    ) from e
+                if e.code == 40034102:
+                    # 主动消息无权限：不吞掉，明确记录日志后原样抛出
+                    log.error(
+                        "平台拒绝发送(40034102 主动消息无权限)：scene={} msg_id={} msg_seq={}",
+                        event_scene(event), msg_id, msg_seq,
+                    )
+                raise
+        await self._record_sent(event, msg_id, msg_type, content, markdown, card)
+        return result
+
+    async def _post_card(
+        self,
+        event: Any,
+        card: dict,
+        msg_id: str | None,
+        event_id: str | None,
+        msg_seq: int,
+    ) -> Any:
+        """msg_type=8 的发送出口：手拼 body 走 Route 旁路。
+
+        botpy 的 `_http.request` 在超时/连接重置时会**静默返回 None**（源码里
+        `except asyncio.TimeoutError: return`），所以这里把 None 显式判成失败 ——
+        否则调用方会以为发出去了、库里还会多一条没送达的记录。
+        """
+        body: dict[str, Any] = {"msg_type": 8, "card": card}
+        if msg_id:
+            body["msg_id"] = msg_id
+            body["msg_seq"] = msg_seq
+        elif event_id:
+            body["event_id"] = event_id
+
+        if event_scene(event) == "c2c":
+            route = Route(
+                "POST", "/v2/users/{user_openid}/messages", user_openid=event.user_openid
+            )
+        else:
+            route = Route(
+                "POST", "/v2/groups/{group_openid}/messages", group_openid=event.group_openid
+            )
+
         try:
-            if event_scene(event) == "c2c":
-                result = await self.api.post_c2c_message(
-                    openid=event.user_openid,
-                    msg_type=msg_type,
-                    content=content,
-                    markdown=markdown,
-                    media=media,
-                    keyboard=keyboard,
-                    msg_id=msg_id,
-                    event_id=event_id,
-                    msg_seq=msg_seq if msg_id else None,
-                )
-            else:
-                result = await self.api.post_group_message(
-                    group_openid=event.group_openid,
-                    msg_type=msg_type,
-                    content=content,
-                    markdown=markdown,
-                    media=media,
-                    keyboard=keyboard,
-                    msg_id=msg_id,
-                    event_id=event_id,
-                    msg_seq=msg_seq if msg_id else None,
-                )
+            result = await self.api._http.request(route, json=body)
         except ApiError as e:
             if e.code == 40034128:
-                # 平台判定被动回复超限：转为框架异常，交由插件处理
                 raise ReplyExhaustedError(
                     f"平台判定被动回复超限(40034128)：credential={reply_credential(event)}"
                     f" msg_seq={msg_seq}"
                 ) from e
-            if e.code == 40034102:
-                # 主动消息无权限：不吞掉，明确记录日志后原样抛出
-                log.error(
-                    "平台拒绝发送(40034102 主动消息无权限)：scene={} msg_id={} msg_seq={}",
-                    event_scene(event), msg_id, msg_seq,
-                )
-            raise
-        await self._record_sent(event, msg_id, msg_type, content, markdown)
+            raise QQBotFrameworkError(
+                f"图文卡片发送失败(平台 {err_code(e)})：msg_seq={msg_seq}"
+            ) from e
+        except RuntimeError as e:
+            # HTTP 层错误（ForbiddenError / NotFoundError 等，无业务码）
+            raise QQBotFrameworkError(
+                f"图文卡片发送失败({err_code(e)})：msg_seq={msg_seq}"
+            ) from e
+
+        if result is None:
+            raise QQBotFrameworkError(
+                f"图文卡片发送未收到响应（超时或连接中断，是否送达未知）：msg_seq={msg_seq}"
+            )
         return result
 
     async def _record_sent(self, event: Any, msg_id: str | None, msg_type: int,
-                     content: str | None, markdown: dict | None) -> None:
+                     content: str | None, markdown: dict | None,
+                     card: dict | None = None) -> None:
         """发送成功后记录「发出」行：写 messages 表（direction=out）+ 广播 message.sent。
 
         只在 _post 成功出口调用 —— 失败的消息不入库（库里只留真实发出去的）。
         两个副作用都各自兜底：写库失败/总线异常只记日志，绝不影响发送结果本身。
+
+        card 也必须落文本：msg_type=8 的 content/markdown 都是空的，只记这两个字段
+        会让消息流里出现一个**空气泡**（前端只有 msg_type==7 的「[媒体消息]」兜底）。
         """
         sent_content = content or ""
-        if markdown and markdown.get("content"):
+        if card and card.get("content", {}).get("title"):
+            sent_content = f"[图文卡片] {card['content']['title']}"
+        elif markdown and markdown.get("content"):
             sent_content = markdown["content"]
         payload = {
             "msg_id": msg_id or "",
