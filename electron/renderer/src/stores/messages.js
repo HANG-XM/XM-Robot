@@ -10,6 +10,7 @@
 import { defineStore } from "pinia";
 import { get } from "../api/client";
 import { inTimeRange, msgTimeToMs } from "../timeRange";
+import { loadOrder, saveOrder } from "../orderPref";
 
 /**
  * 上限 1000 = 回填 500 + 实时 500。
@@ -40,7 +41,7 @@ export const useMessagesStore = defineStore("messages", {
     list: [],
     sceneFilter: "all", // all / c2c / group
     timeRange: null, // [起, 止] epoch 毫秒，来自 n-date-picker 的 datetimerange；null = 不限
-    order: "asc", // asc：旧在前（聊天记录习惯）/ desc：新在前
+    order: loadOrder("messages"), // asc：旧在前（聊天记录习惯）/ desc：新在前（重启后保持上次选择）
   }),
   getters: {
     filtered(state) {
@@ -56,6 +57,12 @@ export const useMessagesStore = defineStore("messages", {
     },
   },
   actions: {
+    /** 切换展示顺序：只改 displayed 的输出顺序（不动 list，见文件头红线），并记住选择。 */
+    setOrder(value) {
+      if (value !== "asc" && value !== "desc") return;
+      this.order = value;
+      saveOrder("messages", value);
+    },
     add(event) {
       this.list.push(withUid(event));
       if (this.list.length > MAX_MESSAGES) {

@@ -38,7 +38,7 @@ function exportLogs() {
     <n-space class="toolbar" :size="8">
       <n-select v-model:value="store.levelFilter" :options="levelOptions" size="small" style="width: 120px" />
       <n-input v-model:value="store.keyword" size="small" placeholder="关键字过滤" style="width: 240px" />
-      <n-radio-group v-model:value="store.order" size="small">
+      <n-radio-group :value="store.order" size="small" @update:value="store.setOrder">
         <n-radio-button value="asc" title="时间正序：旧的在上，新日志追加到底部">正序</n-radio-button>
         <n-radio-button value="desc" title="时间逆序：新的在上">逆序</n-radio-button>
       </n-radio-group>

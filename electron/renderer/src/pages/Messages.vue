@@ -116,7 +116,7 @@ onBeforeUnmount(() => {
         <n-radio-button value="c2c">单聊</n-radio-button>
         <n-radio-button value="group">群聊</n-radio-button>
       </n-radio-group>
-      <n-radio-group v-model:value="store.order" size="small">
+      <n-radio-group :value="store.order" size="small" @update:value="store.setOrder">
         <n-radio-button value="asc" title="时间正序：旧的在上">正序</n-radio-button>
         <n-radio-button value="desc" title="时间逆序：新的在上">逆序</n-radio-button>
       </n-radio-group>

@@ -10,6 +10,7 @@
 
 import { defineStore } from "pinia";
 import { inTimeRange, logTimeToMs } from "../timeRange";
+import { loadOrder, saveOrder } from "../orderPref";
 
 const MAX_LOGS = 2000;
 
@@ -20,7 +21,7 @@ export const useLogsStore = defineStore("logs", {
     levelFilter: "ALL",
     keyword: "",
     timeRange: null, // [起, 止] epoch 毫秒；null = 不限
-    order: "asc", // asc：旧的在上（终端习惯）/ desc：新的在上
+    order: loadOrder("logs"), // asc：旧的在上（终端习惯）/ desc：新的在上（重启后保持上次选择）
   }),
   getters: {
     filtered(state) {
@@ -45,6 +46,12 @@ export const useLogsStore = defineStore("logs", {
     },
   },
   actions: {
+    /** 切换展示顺序：只改 displayed 的输出顺序（不动 list，见文件头红线），并记住选择。 */
+    setOrder(value) {
+      if (value !== "asc" && value !== "desc") return;
+      this.order = value;
+      saveOrder("logs", value);
+    },
     add(log) {
       if (log.seq != null && log.seq <= this.lastSeq) return; // 回填与增量重叠：丢弃旧序号
       if (log.seq != null) this.lastSeq = log.seq;
