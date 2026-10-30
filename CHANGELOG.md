@@ -4,6 +4,28 @@
 
 ---
 
+## 0.3.19
+
+**日期**：2026-10-30 　|　**定位**：功能（官方 20261026 / 20261028 两条更新接入 + 两处状态不复用修复）
+
+### 新增
+
+- **图文卡片消息（`msg_type=8`）**：`ctx.reply_card(title, description, url, pic_url)`，群聊与单聊都支持。四字段全部必填，框架在本地先按官方 schema 校验（标题 1–50 字符、描述 1–200 字符、两个 URL 必须 https 且不超 1024 字符），不合法直接抛 `ValueError`，省一次必然失败的请求。botpy 1.0.2 的 `post_group_message` / `post_c2c_message` **没有 `card` 形参**，因此与素材管理同手法走 Route 旁路（`api._http.request(Route("POST", ...))`）——鉴权、token、域名仍由 botpy 负责，没有重写 HTTP 层。发送成功后按 `[图文卡片] 标题` 落库，避免 `messages.content` 为空导致消息流里出现空气泡。
+- **@ 标签 helper**：`qqbot.plugin.at_user(member_openid)` 产出 `<qqbot-at-user id="..." />`，`AT_EVERYONE` 为 `<qqbot-at-everyone />` 常量。**两个平台约束写进 docstring 并各有测试**：① `at_user` 在群聊里**仅 markdown 消息生效**，写进 `ctx.reply()` 的普通文本会被当纯文本显示出来；② `AT_EVERYONE` 需要机器人是群管理员、**每群每天仅 1 次**，所以只给常量不封装函数 —— 封装成随手可调的方法容易误用一次就耗掉当天配额。
+
+### 修复
+
+- **插件禁用状态跨进程持久化**：原先禁用只改内存里的标志位，重启核心后插件按 `load_all` 重新加载、`on_load` 照跑，用户每次开机都要手动再禁一遍。现在禁用名单落 KV（namespace `framework` / key `disabled_plugins`），重启加载时按名单跳过。**成对原则**：被禁用的插件重启时既不跑 `on_load` 也不跑 `on_unload`（没加载过就不该有卸载动作）。KV 读坏按「全启用」兜底并告警 —— 宁可多启一个，也不能让所有插件一起消失。
+- **消息流与日志的正序/逆序偏好持久化**：两个 store 的 `order` 原先硬编码 `asc`，切换后一刷新就回到默认。现在新增 `orderPref.js` 统一走 localStorage 读写，页面切换显式调 `setOrder` 写回。localStorage 不可用时静默退回默认顺序。
+
+### 说明
+
+- 图文卡片的 `pic_url` **能否使用素材管理的 `qqbot-media://` 引用，官方未写明**（只写了「必须 https」）。本地按官方口径只放行 https，客户端校验集中在 `card.py:_check_https` 一处，真机确认后放开即可。
+- 旧 @ 写法（`<@userid>`、`@everyone`）已被官方标注「即将弃用」，但**收消息一侧目前仍是旧形态**（0.3.13 真机实测）。框架不做预防性改动：一旦平台把接收侧也换成 `<qqbot-at-user id="..."/>`，`dispatcher._MENTION_TOKEN` 抽不到 openid，**所有 @ 命令会一起变哑且无任何报错**。判据与排查口诀写进了问题清单与插件开发文档 12.19。
+- 全量测试 **358 例 / 20 文件全绿**（0.3.18 的 320 例 + 本轮新增 38 例：图文卡片 19、@ 标签 10、禁用持久化 9）。
+
+---
+
 ## 0.3.18
 
 **日期**：2026-10-29 　|　**定位**：修复（两笔结构性欠账清账：B10 总线兜底剥 `/`、B11 11253 异常族）
