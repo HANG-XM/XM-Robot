@@ -2,6 +2,9 @@
 
 - load_all()：扫描 plugins_dir 下的插件目录并加载
 - 单个插件加载/运行异常仅记录日志，不影响主进程与其他插件
+- **禁用状态跨进程记忆**：禁用名单落 KV（namespace="framework"、key="disabled_plugins"），
+  重启后按名单决定是否跑 on_load。没有这份记录时，重启等于把所有插件全部启用 ——
+  用户点过「禁用」的插件会自己活过来，且没有任何提示。
 """
 
 import json
@@ -26,8 +29,13 @@ from qqbot.plugin.loader import (
 )
 from qqbot.storage import db as storage_db
 from qqbot.storage import models as storage_models
+from qqbot.storage.kv import KVStore
 
 log = get_logger("plugin.manager")
+
+# 禁用名单的 KV 位置（与黑名单同一 namespace：都是 framework 级的小体量状态）
+KV_NAMESPACE = "framework"
+KEY_DISABLED = "disabled_plugins"
 
 
 class PluginManager:
@@ -48,6 +56,30 @@ class PluginManager:
         self.plugin_dirs: dict[str, Path] = {}
         # 插件名 -> plugin.toml [config] 默认值（KV 合并前的基线）
         self._config_defaults: dict[str, dict] = {}
+        # 持久化的禁用名单（load_all 时从 KV 读入；enable/disable 时写回）
+        self._disabled: set[str] = set()
+        self._kv = KVStore(KV_NAMESPACE, storage_db)
+
+    # ---------- 禁用状态持久化 ----------
+
+    def _load_disabled(self) -> set[str]:
+        """从 KV 读禁用名单。值不是字符串列表时按空处理并告警（不静默猜）。"""
+        value = self._kv.get(KEY_DISABLED, [])
+        if not isinstance(value, list):
+            log.warning("禁用名单格式异常（期望 list，实际 {}），本次按空处理", type(value).__name__)
+            return set()
+        return {str(x) for x in value if str(x).strip()}
+
+    def _save_disabled(self) -> None:
+        """写回禁用名单。写失败只记日志：启停本身已经生效，不能因为持久化失败而回滚。"""
+        try:
+            self._kv.set(KEY_DISABLED, sorted(self._disabled))
+        except Exception:
+            log.warning("禁用名单写库失败（本次启停仍生效，重启后可能丢失）", exc_info=True)
+
+    def disabled_plugins(self) -> set[str]:
+        """当前记住的禁用名单（含已不存在的插件名，供排查用）。"""
+        return set(self._disabled)
 
     # ---------- 加载 ----------
 
@@ -56,6 +88,8 @@ class PluginManager:
         if not self.plugins_dir.is_dir():
             log.warning("插件目录不存在，跳过加载：{}", self.plugins_dir)
             return
+        # 先读禁用名单：_load_one 要按它决定跳不跳 on_load
+        self._disabled = self._load_disabled()
         for child in sorted(self.plugins_dir.iterdir()):
             if child.is_dir() and (child / "plugin.toml").is_file():
                 await self._load_one(child)
@@ -73,7 +107,18 @@ class PluginManager:
         self._config_defaults[plugin.name] = dict(plugin.config or {})
         self._apply_kv_config(plugin)
 
-        # c. on_load 失败：把刚注册的命令与模块全部摘掉，不留在插件列表里
+        # c. 上次退出前是禁用状态：不跑 on_load（因此也不跑 on_unload —— 成对原则，
+        #    没起来就没有收尾这回事）。但 load_plugin 已经把命令注册进 registry 了，
+        #    必须立刻摘掉，否则界面显示「已禁用」而命令照样响应。
+        if plugin.name in self._disabled:
+            self.command_registry.unregister_plugin(plugin.name)
+            self.plugins[plugin.name] = plugin
+            self.plugin_dirs[plugin.name] = plugin_dir
+            self._enabled[plugin.name] = False
+            log.info("插件保持禁用（沿用上次退出前的状态）：{}", plugin.name)
+            return plugin
+
+        # d. on_load 失败：把刚注册的命令与模块全部摘掉，不留在插件列表里
         try:
             await plugin.on_load(self.framework)
         except Exception:
@@ -192,6 +237,8 @@ class PluginManager:
             log.exception("插件启用失败（on_load 异常，保持禁用）：{}", name)
             return {"ok": False, "error": repr(e)}
         self._enabled[name] = True
+        self._disabled.discard(name)
+        self._save_disabled()
         self._bind_events(plugin)
         _register_commands(plugin, plugin.name, self.command_registry)
         log.info("插件已启用：{}", name)
@@ -215,6 +262,8 @@ class PluginManager:
         except Exception:
             log.exception("插件禁用时 on_unload 异常（命令与事件已摘除）：{}", name)
         self._enabled[name] = False
+        self._disabled.add(name)
+        self._save_disabled()
         log.info("插件已禁用：{}", name)
         return {"ok": True}
 
@@ -277,6 +326,11 @@ class PluginManager:
             self.plugin_dirs.pop(name, None)
             self._enabled.pop(name, None)
             self._config_defaults.pop(name, None)
+            if name in self._disabled:
+                # 改名后禁用状态必须跟着走：否则重启时按旧名比对名单 → 新名被当成启用
+                self._disabled.discard(name)
+                self._disabled.add(new_name)
+                self._save_disabled()
         self.plugins[new_name] = new_plugin
         self.plugin_dirs[new_name] = plugin_dir
         self._enabled[new_name] = enabled
