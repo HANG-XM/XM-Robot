@@ -10,15 +10,20 @@
 
 ### 新增
 
-- **插件定时任务框架**：`framework.timers`（TimerRegistry）提供 `add_timer` / `add_daily` / `cancel`，同窗口同名定时器拒绝注册、热重载跨窗口自动重注册；插件禁用/卸载/重载失败时框架兜底摘除定时器，不让后台任务变成孤儿。
+- **插件定时任务框架**：`framework.timers`（TimerRegistry）提供 `add_timer` / `add_daily` / `cancel`，同窗口同名定时器拒绝注册；热重载前**挂起**旧实例定时器（保留注册规格）再跑新 `on_load`，失败按快照**恢复**；插件禁用/卸载时框架兜底摘除，不让后台任务变成孤儿。
 - **命令使用统计**：dispatcher 在权限检查后、handler 执行前单点计数（`command_stats` 表 upsert，写库失败不影响命令执行），新增 `GET /api/stats/commands` 按 count 降序。
 - **消息流历史检索与导出**：`GET /api/messages` 支持方向/用户/群/关键词（LIKE 字面转义）/时间区间过滤与分页（timestamp+id 双键稳定排序），`GET /api/messages/export` 导出带 UTF-8 BOM 的 CSV（上限 10 万行），前端消息流页新增「历史检索」tab 与导出按钮。
 - **统计面板洞察**：`init_db` 幂等建 `idx_messages_ts` / `idx_messages_group` 索引；`GET /api/stats/insights` 返回近 14 天收发日趋势、近 7 天群/用户 Top10 与命令 Top10；仪表盘新增四个纯 CSS 水平条形图区块。
 - **审计日志接线**：新增 `framework/audit.py`（`record` 永不 raise，写库失败仅告警），接线五类 11 个 action（插件启停重载、主动消息三个成功出口、配置写入导入、黑名单增删、database 清理），新增 `GET /api/audit` 与「操作记录」页（侧栏监控组入口）。
 
+### 修复
+
+- **主动消息不落消息流**：`ActiveMessageService` 三个成功出口（群聊 / 单聊 / 唤醒）走 botpy 直连，原先只记额度、跳过全部收尾 —— 主动消息在 `messages` 表里完全不存在，消息流和导出都看不到。现在与 `sender` 同口径写库（`direction=out` + 广播 `message.sent`），超时未知（`result is None`）不入库，免得把没发出去的消息记成已发。
+- **热重载会让定时任务停摆**：`reload` 调新实例 `on_load` 前没置归属窗口，插件只要注册过定时器就 100% 重载失败（`TimerError`），而旧实例定时器此前已提前摘除 → 定时任务永久停。补 `set_current_plugin(new_name)`；同时把「先摘后建」改成「挂起 → 失败按快照恢复」，两条失败分支都不再静默死亡。
+
 ### 说明
 
-- 全量测试 **414 例全绿**（0.3.19 的 371 例 + 本轮新增 43 例：定时任务 14、命令统计 6、消息检索导出 11、统计洞察 5、审计 7）。
+- 全量测试 **415 例全绿**（0.3.19 的 358 例 + 主动消息记账 13 例 + 本轮 44 例：定时任务 15、命令统计 6、消息检索导出 11、统计洞察 5、审计 7）。
 
 ---
 

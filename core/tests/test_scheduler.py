@@ -329,3 +329,47 @@ def test_failed_then_successful_reload_has_no_duplicate_timers(env):
     ok, keys = asyncio.run(drive())
     assert ok == {"ok": True}
     assert keys == [("alpha", "tick")], f"同名定时器重复注册或残留：{keys}"
+
+
+PLUGIN_ONLOAD_FAIL = '''
+from qqbot.plugin import Plugin
+
+
+class P(Plugin):
+    async def on_load(self, framework) -> None:
+        self.hits = 0
+
+        async def tick() -> None:
+            self.hits += 1
+
+        framework.timers.add_timer("tick", tick, 0.03)
+        framework.timers.add_timer("halfway", tick, 0.03)
+        raise RuntimeError("on_load 故意失败")
+'''
+
+
+def test_onload_failure_restores_old_timers(env):
+    """重载失败在 b 段（on_load 抛异常，不是语法错）：旧定时器按快照恢复，新实例半路注册的回滚。
+
+    a 段（语法错 / 导入失败）与 b 段是两条独立的 return 分支，只测一条等于另一条没人守。
+    """
+    _write_plugin(env.dir, "alpha")
+
+    async def drive() -> tuple[dict, int, int, bool, list[tuple[str, str]]]:
+        m = PluginManager(str(env.dir), framework=env.framework)
+        await m.load_all()
+        old = m.plugins["alpha"]
+        await asyncio.sleep(0.1)
+        before = old.hits
+        assert before >= 2, "加载后定时器没跑起来，前置条件不成立"
+        (env.dir / "alpha" / "main.py").write_text(PLUGIN_ONLOAD_FAIL, encoding="utf-8")
+        result = await m.reload("alpha")
+        await asyncio.sleep(0.15)
+        keys = sorted(k for k in env.framework.timers._tasks if k[0] == "alpha")
+        return result, before, old.hits, m.plugins["alpha"] is old, keys
+
+    result, before, after, same_instance, keys = asyncio.run(drive())
+    assert result["ok"] is False, f"on_load 抛异常应判重载失败：{result}"
+    assert same_instance, "重载失败应保留旧实例"
+    assert after > before, f"b 段失败后旧实例定时器没有恢复触发（{before} -> {after}）"
+    assert keys == [("alpha", "tick")], f"新实例半路注册的定时器没回滚：{keys}"
