@@ -19,6 +19,7 @@ from typing import Any
 from botpy.errors import ApiError
 from sqlmodel import select
 
+from qqbot.framework import audit
 from qqbot.framework.errors import (
     ActivePermissionError,
     ActiveQuotaExceededError,
@@ -102,7 +103,7 @@ class ActiveMessageService:
                 ) from e
             raise
         # 召回也是一条真实发出去的单聊消息，同样要能在消息流里看到
-        await self._record_sent("c2c", user_openid, content, 0, result)
+        await self._record_sent("c2c", user_openid, content, 0, result, audit_action="active.wakeup")
         return result
 
     def get_quota(self) -> dict:
@@ -145,7 +146,10 @@ class ActiveMessageService:
                 # c. 记账：写 messages(direction=out) + 广播 message.sent
                 #    顺序上放在额度计数之后 —— 额度是「平台用掉了多少次」，记账是
                 #    「界面上看得到什么」，两者互不依赖，任一失败都不能回滚另一个。
-                await self._record_sent(scene, target_id, content, msg_type, result)
+                await self._record_sent(
+                    scene, target_id, content, msg_type, result,
+                    audit_action="active.send_group" if scene == "group" else "active.send_c2c",
+                )
                 return result
 
     async def _record_sent(
@@ -155,6 +159,7 @@ class ActiveMessageService:
         content: str,
         msg_type: int,
         result: Any,
+        audit_action: str | None = None,
     ) -> None:
         """主动消息发出后的记账：messages 表 direction=out + 广播 message.sent。
 
@@ -200,6 +205,9 @@ class ActiveMessageService:
                 await self.bus.publish("message.sent", payload)
             except Exception:
                 log.warning("message.sent 总线广播失败（不影响发送）", exc_info=True)
+        # 审计在记账最后一步：只走成功出口（result 非 None 已在上面 early-return）
+        if audit_action:
+            await audit.record(audit_action, scene=scene, target_id=target_id)
 
     def _relation_lock(self, target_id: str) -> asyncio.Lock:
         """取 target 级互斥锁（同一 target 的间隔与配额串行化）。

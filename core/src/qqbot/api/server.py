@@ -19,6 +19,7 @@ from qqbot import __version__
 from qqbot.api import (
     auth,
     routes_about,
+    routes_audit,
     routes_blacklist,
     routes_config,
     routes_messages,
@@ -142,6 +143,7 @@ def create_app(
     app.include_router(routes_about.router)
     app.include_router(routes_storage.router)
     app.include_router(routes_messages.router)
+    app.include_router(routes_audit.router)
 
     @app.websocket("/ws/events")
     async def ws_events(websocket: WebSocket, token: str = Query(default="")) -> None:

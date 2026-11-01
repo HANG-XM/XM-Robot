@@ -16,6 +16,7 @@ from typing import Any
 from sqlmodel import select
 
 from qqbot.command.registry import CommandRegistry
+from qqbot.framework import audit
 from qqbot.framework.notify import publish_notify
 from qqbot.logging import get_logger
 from qqbot.plugin import Plugin
@@ -283,6 +284,7 @@ class PluginManager:
         self._save_disabled()
         self._bind_events(plugin)
         _register_commands(plugin, plugin.name, self.command_registry)
+        await audit.record("plugin.enable", target_id=name)
         log.info("插件已启用：{}", name)
         return {"ok": True}
 
@@ -304,6 +306,7 @@ class PluginManager:
         self._enabled[name] = False
         self._disabled.add(name)
         self._save_disabled()
+        await audit.record("plugin.disable", target_id=name)
         log.info("插件已禁用：{}", name)
         return {"ok": True}
 
@@ -388,6 +391,8 @@ class PluginManager:
             self.command_registry.unregister_plugin(new_name)
             self.unbind_events(new_name)
             await self._run_on_unload(new_name, new_plugin, "插件卸载钩子异常：{}")
+        detail = {"renamed_to": new_name} if new_name != name else None
+        await audit.record("plugin.reload", target_id=name, detail=detail)
         log.info("插件重载完成：{}（目录：{}）", new_name, plugin_dir.name)
         return {"ok": True}
 

@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, SecretStr, ValidationError, field_va
 
 from qqbot.api import auth
 from qqbot.config import CONFIG_PATH, NoPrefixConfig, _CONFIG_ERRORS, to_superuser_list
+from qqbot.framework import audit
 from qqbot.logging import get_logger
 
 router = APIRouter(dependencies=[Depends(auth.verify_token)])
@@ -224,6 +225,7 @@ async def put_config(body: ConfigBody) -> dict:
     CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
     CONFIG_PATH.write_text(raw, encoding="utf-8")
 
+    await audit.record("config.update")
     need_restart = _comparable(data) != _comparable(before)
     return {"saved": True, "need_restart": need_restart}
 
@@ -309,4 +311,5 @@ async def import_config(body: ImportBody):
     _backup_broken_config()
     CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
     CONFIG_PATH.write_text(body.content, encoding="utf-8")
+    await audit.record("config.import")
     return {"ok": True, "need_restart": True}

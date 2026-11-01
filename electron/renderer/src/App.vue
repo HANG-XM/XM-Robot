@@ -5,6 +5,7 @@ import NotifyBridge from "./components/NotifyBridge.vue";
 import SideBar from "./components/SideBar.vue";
 import Dashboard from "./pages/Dashboard.vue";
 import Messages from "./pages/Messages.vue";
+import Audit from "./pages/Audit.vue";
 import Plugins from "./pages/Plugins.vue";
 import Logs from "./pages/Logs.vue";
 import Active from "./pages/Active.vue";
@@ -18,7 +19,7 @@ import { useBotStore } from "./stores/bot";
 import { useMessagesStore } from "./stores/messages";
 import { useLogsStore } from "./stores/logs";
 
-const pages = { dashboard: Dashboard, messages: Messages, plugins: Plugins, logs: Logs, active: Active, settings: Settings, setup: Setup, about: About };
+const pages = { dashboard: Dashboard, messages: Messages, audit: Audit, plugins: Plugins, logs: Logs, active: Active, settings: Settings, setup: Setup, about: About };
 const currentPage = ref("dashboard");
 
 // 主题：dark / light / auto（跟随系统），存 localStorage

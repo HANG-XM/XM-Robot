@@ -27,6 +27,7 @@ const menuOptions = [
     children: [
       { label: "仪表盘", key: "dashboard", icon: RouteIcon("M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z") },
       { label: "消息流", key: "messages", icon: RouteIcon("M20 2H4a2 2 0 0 0-2 2v18l4-4h14a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2z") },
+      { label: "操作记录", key: "audit", icon: RouteIcon("M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16zm1-13h-2v6l5 3 1-1.7-4-2.3V7z") },
       { label: "日志", key: "logs", icon: RouteIcon("M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z") },
     ],
   },

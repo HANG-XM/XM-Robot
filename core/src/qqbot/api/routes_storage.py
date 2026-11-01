@@ -8,6 +8,7 @@ from pydantic import BaseModel
 from sqlmodel import delete
 
 from qqbot.api import auth
+from qqbot.framework import audit
 from qqbot.logging import get_logger
 from qqbot.storage import db as storage_db
 from qqbot.storage import models
@@ -71,6 +72,7 @@ async def storage_cleanup(body: CleanupBody) -> dict:
                 tables[name] = result.rowcount or 0
             session.commit()
         log.warning("存储清理：database 全量清理完成，共 {} 张表", len(tables))
+        await audit.record("storage.cleanup", detail={"tables": tables})
         return {"tables": tables}
 
     raise HTTPException(status_code=400, detail=f"不支持的清理类型：{body.type}")
