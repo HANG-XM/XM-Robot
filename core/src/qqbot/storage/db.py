@@ -49,6 +49,18 @@ def _ensure_message_columns(engine: Engine) -> None:
                 )
 
 
+def _ensure_indexes(engine: Engine) -> None:
+    """幂等建索引：messages 表按时间 / 群聚合查询用。老库下次启动自动生效。"""
+    statements = (
+        "CREATE INDEX IF NOT EXISTS idx_messages_ts ON messages(timestamp)",
+        "CREATE INDEX IF NOT EXISTS idx_messages_group ON messages(group_openid)",
+    )
+    with engine.connect() as conn:
+        for sql in statements:
+            conn.execute(text(sql))
+        conn.commit()
+
+
 def init_db(path: str | Path) -> Engine:
     """初始化 SQLite 引擎并创建所有表，返回引擎实例。"""
     global _engine
@@ -60,6 +72,7 @@ def init_db(path: str | Path) -> Engine:
     )
     SQLModel.metadata.create_all(_engine)
     _ensure_message_columns(_engine)
+    _ensure_indexes(_engine)
     return _engine
 
 

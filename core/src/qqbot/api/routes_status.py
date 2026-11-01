@@ -1,10 +1,12 @@
 """状态查询路由：/api/status（存活）+ /api/stats（仪表盘聚合数据）。"""
 
+import datetime as dt
 import time
 from collections import deque
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
+from sqlalchemy import func
 from sqlmodel import select
 
 from qqbot.api import auth
@@ -149,3 +151,85 @@ async def get_command_stats(limit: int = 50) -> list[dict]:
         {"plugin": r.plugin, "command": r.command, "count": r.count, "last_used_at": r.last_used_at}
         for r in rows
     ]
+
+
+def _local_midnight(day: dt.date) -> int:
+    """本地时区某日 00:00:00 的 epoch 秒。"""
+    return int(dt.datetime.combine(day, dt.time.min).timestamp())
+
+
+@router.get("/api/stats/insights")
+async def get_insights() -> dict:
+    """落库数据洞察：近 14 天趋势 + 近 7 天群/用户 Top10 + 命令 Top10。
+
+    日界按本地时区自然日；「近 7 天」= 今天 + 前 6 天（共 7 个自然日）。
+    空库 / 空区间返回空数组与全 0，不报错。
+    """
+    today = dt.date.today()
+    trend_start = _local_midnight(today - dt.timedelta(days=13))
+    week_start = _local_midnight(today - dt.timedelta(days=6))
+
+    # daily_trend：一次 SQL 按本地日 + direction 聚合（依赖 idx_messages_ts）
+    trend: dict[str, dict[str, int]] = {
+        (today - dt.timedelta(days=i)).isoformat(): {"date": (today - dt.timedelta(days=i)).isoformat(), "in": 0, "out": 0}
+        for i in range(13, -1, -1)
+    }
+    day_expr = func.date(storage_models.Message.timestamp, "unixepoch", "localtime")
+    with storage_db.get_session() as session:
+        rows = session.exec(
+            select(day_expr.label("day"), storage_models.Message.direction, func.count())
+            .where(
+                storage_models.Message.timestamp >= trend_start,
+                storage_models.Message.direction.in_(("in", "out")),
+            )
+            .group_by(day_expr, storage_models.Message.direction)
+        ).all()
+        for day, direction, count in rows:
+            if day in trend:
+                trend[day][direction] = count
+
+        # top_groups：近 7 天按群计数。Group 表无名称字段（仅 openid/created_at/updated_at），
+        # 以 group_openid 作为展示名。
+        group_rows = session.exec(
+            select(storage_models.Message.group_openid, func.count())
+            .where(
+                storage_models.Message.timestamp >= week_start,
+                storage_models.Message.group_openid.is_not(None),
+                storage_models.Message.group_openid != "",
+            )
+            .group_by(storage_models.Message.group_openid)
+            .order_by(func.count().desc(), storage_models.Message.group_openid)
+            .limit(10)
+        ).all()
+
+        # top_users：近 7 天按用户计数
+        user_rows = session.exec(
+            select(storage_models.Message.user_openid, func.count())
+            .where(
+                storage_models.Message.timestamp >= week_start,
+                storage_models.Message.user_openid.is_not(None),
+                storage_models.Message.user_openid != "",
+            )
+            .group_by(storage_models.Message.user_openid)
+            .order_by(func.count().desc(), storage_models.Message.user_openid)
+            .limit(10)
+        ).all()
+
+        # command_top：直接读 command_stats（任务二数据源），排序口径一致
+        cmd_rows = session.exec(
+            select(storage_models.CommandStat)
+            .order_by(
+                storage_models.CommandStat.count.desc(),
+                storage_models.CommandStat.last_used_at.desc(),
+            )
+            .limit(10)
+        ).all()
+
+    return {
+        "daily_trend": [trend[(today - dt.timedelta(days=i)).isoformat()] for i in range(13, -1, -1)],
+        "top_groups": [{"group_openid": g, "count": c} for g, c in group_rows],
+        "top_users": [{"user_openid": u, "count": c} for u, c in user_rows],
+        "command_top": [
+            {"plugin": r.plugin, "command": r.command, "count": r.count} for r in cmd_rows
+        ],
+    }

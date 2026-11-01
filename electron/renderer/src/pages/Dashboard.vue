@@ -1,10 +1,11 @@
 <script setup>
-import { computed } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { NAlert, NCard } from "naive-ui";
 import EmptyState from "../components/EmptyState.vue";
 import PageHeader from "../components/PageHeader.vue";
 import StatusCard from "../components/StatusCard.vue";
 import QuotaBar from "../components/QuotaBar.vue";
+import { get } from "../api/client";
 import { useBotStore } from "../stores/bot";
 
 const bot = useBotStore();
@@ -35,6 +36,38 @@ const peakRate = computed(() => {
   const data = bot.stats.messages_per_minute || [];
   return data.reduce((m, x) => Math.max(m, x.count), 0);
 });
+
+// ---------- 落库洞察（/api/stats/insights，纯 CSS 水平条形图） ----------
+
+const insights = ref(null);
+
+onMounted(() => {
+  get("/api/stats/insights")
+    .then((d) => (insights.value = d))
+    .catch(() => {});
+});
+
+/** 榜单条宽百分比（以榜首为 100%）。 */
+function rankWidth(count, rows) {
+  const max = Math.max(...rows.map((r) => r.count), 1);
+  return Math.round((count / max) * 100);
+}
+
+/** 趋势行内 in/out 两段的宽度（以峰值日总量为 100%）。 */
+function trendWidths(t) {
+  const rows = insights.value?.daily_trend || [];
+  const max = Math.max(...rows.map((x) => x.in + x.out), 1);
+  const total = max;
+  return {
+    in: `${Math.round((t.in / total) * 100)}%`,
+    out: `${Math.round((t.out / total) * 100)}%`,
+  };
+}
+
+/** 11-01 样式的短日期。 */
+function shortDate(iso) {
+  return iso.slice(5);
+}
 </script>
 
 <template>
@@ -93,6 +126,65 @@ const peakRate = computed(() => {
         </n-card>
       </div>
     </div>
+
+    <!-- 落库洞察：重启不清零（与上方内存统计互补） -->
+    <div v-if="insights" class="insights-grid">
+      <n-card title="近 14 天消息趋势" size="small" class="trend-card">
+        <div class="trend-list">
+          <div v-for="t in insights.daily_trend" :key="t.date" class="trend-row">
+            <span class="trend-date">{{ shortDate(t.date) }}</span>
+            <div class="trend-track">
+              <div class="trend-in" :style="{ width: trendWidths(t).in }" />
+              <div class="trend-out" :style="{ width: trendWidths(t).out }" />
+            </div>
+            <span class="bar-num">{{ t.in + t.out }}</span>
+          </div>
+        </div>
+        <div class="legend">
+          <span class="legend-item"><i class="dot dot-in" />收到</span>
+          <span class="legend-item"><i class="dot dot-out" />发出</span>
+        </div>
+      </n-card>
+
+      <n-card title="近 7 天活跃群 Top10" size="small">
+        <div v-if="insights.top_groups.length" class="rank-list">
+          <div v-for="g in insights.top_groups" :key="g.group_openid" class="bar-row">
+            <span class="bar-label" :title="g.group_openid">{{ g.group_openid }}</span>
+            <div class="bar-track">
+              <div class="bar-fill" :style="{ width: rankWidth(g.count, insights.top_groups) + '%' }" />
+            </div>
+            <span class="bar-num">{{ g.count }}</span>
+          </div>
+        </div>
+        <empty-state v-else text="近 7 天没有群消息" />
+      </n-card>
+
+      <n-card title="近 7 天活跃用户 Top10" size="small">
+        <div v-if="insights.top_users.length" class="rank-list">
+          <div v-for="u in insights.top_users" :key="u.user_openid" class="bar-row">
+            <span class="bar-label" :title="u.user_openid">{{ u.user_openid }}</span>
+            <div class="bar-track">
+              <div class="bar-fill" :style="{ width: rankWidth(u.count, insights.top_users) + '%' }" />
+            </div>
+            <span class="bar-num">{{ u.count }}</span>
+          </div>
+        </div>
+        <empty-state v-else text="近 7 天没有用户消息" />
+      </n-card>
+
+      <n-card title="命令使用 Top10" size="small">
+        <div v-if="insights.command_top.length" class="rank-list">
+          <div v-for="c in insights.command_top" :key="c.plugin + c.command" class="bar-row">
+            <span class="bar-label" :title="`/${c.command}（${c.plugin}）`">/{{ c.command }}</span>
+            <div class="bar-track">
+              <div class="bar-fill" :style="{ width: rankWidth(c.count, insights.command_top) + '%' }" />
+            </div>
+            <span class="bar-num">{{ c.count }}</span>
+          </div>
+        </div>
+        <empty-state v-else text="还没有命令被使用" sub="插件命令被触发后会计数" />
+      </n-card>
+    </div>
   </div>
 </template>
 
@@ -143,5 +235,121 @@ const peakRate = computed(() => {
   margin-top: 6px;
   font-size: 12px;
   color: var(--muted);
+}
+
+/* ---------- 落库洞察 ---------- */
+.insights-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+@media (max-width: 1080px) {
+  .insights-grid {
+    grid-template-columns: 1fr;
+  }
+}
+.trend-card {
+  grid-column: 1 / -1;
+}
+
+/* 榜单水平条：名称 | 条 | 数字 */
+.rank-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.bar-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12.5px;
+}
+.bar-label {
+  width: 120px;
+  flex: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-1, inherit);
+}
+.bar-track {
+  flex: 1;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--surface-soft, rgba(128, 128, 128, 0.12));
+  overflow: hidden;
+}
+.bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--brand);
+  opacity: 0.85;
+}
+.bar-num {
+  width: 44px;
+  flex: none;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+/* 趋势行：日期 | in/out 两段条 | 总数 */
+.trend-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.trend-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+}
+.trend-date {
+  width: 44px;
+  flex: none;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.trend-track {
+  flex: 1;
+  display: flex;
+  gap: 1px;
+  height: 12px;
+}
+.trend-in {
+  background: var(--brand);
+  border-radius: 3px;
+  min-width: 0;
+}
+.trend-out {
+  background: #e6913c;
+  border-radius: 3px;
+  min-width: 0;
+}
+.legend {
+  display: flex;
+  gap: 16px;
+  margin-top: 10px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  display: inline-block;
+}
+.dot-in {
+  background: var(--brand);
+}
+.dot-out {
+  background: #e6913c;
 }
 </style>
