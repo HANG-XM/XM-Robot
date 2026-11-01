@@ -326,13 +326,11 @@ class PluginManager:
         # 同名重载时旧插件独有、新插件没有的命令会残留且指向已卸载的旧实例
         self.command_registry.unregister_plugin(name)
         self.unbind_events(name)
-        # 旧实例的定时器现在就摘（先于新实例 on_load）：热重载会重跑 on_load 重注册
+        # 旧实例的定时器现在就挂起（先于新实例 on_load）：热重载会重跑 on_load 重注册
         # 同名定时器，若拖到 old.on_unload 时再摘，会把新实例刚注册的一起误杀。
-        # 代价：重载失败保留旧实例时定时器不恢复（旧实例继续运行但定时任务暂停，
-        # 再次重载成功后恢复）。
+        # 挂起而非销毁：保留注册规格，重载失败保留旧实例时按快照恢复，定时任务不静默死亡。
         timers = self._timers()
-        if timers is not None:
-            timers.cancel_plugin(name)
+        snapshot = timers.suspend(name) if timers is not None else {}
         # 快照现有插件模块，供失败时完整回滚
         before_modules = {
             k: v for k, v in sys.modules.items() if k.startswith("qqbot_plugin_")
@@ -345,6 +343,8 @@ class PluginManager:
             self._restore_modules(before_modules)
             _register_commands(old, name, self.command_registry)
             self._bind_events(old)
+            if timers is not None:
+                timers.resume(name, snapshot)  # 旧实例定时器恢复
             log.exception("插件重载失败（已保留旧实例）：{}", name)
             return {"ok": False, "error": repr(e)}
 
@@ -353,20 +353,27 @@ class PluginManager:
         self._apply_kv_config(new_plugin)
 
         # b. on_load 失败：注销新命令/事件、恢复旧命令与旧模块，保留旧实例
+        #    归属窗口用 new_name —— on_load 里的 timers.add_timer 要落到新插件名下
+        if timers is not None:
+            timers.set_current_plugin(new_name)
         try:
             await new_plugin.on_load(self.framework)
         except Exception as e:
             self.command_registry.unregister_plugin(new_name)
             if timers is not None:
                 timers.cancel_plugin(new_name)  # 新实例半路注册的定时器一并回滚
+                timers.resume(name, snapshot)  # 旧实例定时器按快照恢复
             self._restore_modules(before_modules)
             _register_commands(old, name, self.command_registry)
             self._bind_events(old)
             log.exception("插件 on_load 失败（已回滚保留旧实例）：{}", name)
             return {"ok": False, "error": repr(e)}
+        finally:
+            if timers is not None:
+                timers.set_current_plugin(None)
 
-        # c. 加载成功：卸载旧实例并替换（旧定时器已提前摘除，此处不再摘，
-        #    否则会把新实例 on_load 刚注册的同名定时器误杀）
+        # c. 加载成功：卸载旧实例并替换（旧定时器已提前挂起，此处不再摘，
+        #    否则会把新实例 on_load 刚注册的同名定时器误杀）；挂起快照直接丢弃
         await self._run_on_unload(name, old, "插件卸载钩子异常：{}", cancel_timers=False)
         if new_name != name:
             self.command_registry.unregister_plugin(name)

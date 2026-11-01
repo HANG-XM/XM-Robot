@@ -68,6 +68,9 @@ class TimerRegistry:
         # 每个任务注册时的归属窗口号：区分「同一 on_load 内重名（bug，报错）」
         # 与「热重载后 on_load 重跑的同名重注册（先取消旧任务，不报错）」
         self._windows: dict[tuple[str, str], int] = {}
+        # 注册规格 (kind, callback, args)：挂起 / 恢复定时器时按规格重建任务。
+        # suspend 会把这些键移出本字典并放进快照，resume 再按快照放回。
+        self._specs: dict[tuple[str, str], tuple[str, Callable[..., Awaitable[None]], tuple]] = {}
         self._current: str | None = None
         self._window_id: int = 0
 
@@ -86,16 +89,16 @@ class TimerRegistry:
             raise TimerError(f"add_timer 的 every 必须是正数（秒），收到：{every!r}")
         if not callable(callback):
             raise TimerError(f"add_timer 的 callback 必须是可调用对象，收到：{callback!r}")
-        self._register(name, self._run_every, callback, every)
+        self._register(name, "every", callback, every)
 
     def add_daily(self, name: str, callback: Callable[[], Awaitable[None]], at: str) -> None:
         """每天固定 HH:MM 触发一次 callback。"""
         if not callable(callback):
             raise TimerError(f"add_daily 的 callback 必须是可调用对象，收到：{callback!r}")
         hour, minute = parse_hhmm(at)
-        self._register(name, self._run_daily, callback, hour, minute)
+        self._register(name, "daily", callback, hour, minute)
 
-    def _register(self, name: str, runner: Callable[..., Awaitable[None]], *args) -> None:
+    def _register(self, name: str, kind: str, callback: Callable[[], Awaitable[None]], *args) -> None:
         owner = self._current
         if not owner:
             raise TimerError("定时器注册只能在插件 on_load 内进行（无法确定归属插件）")
@@ -106,8 +109,18 @@ class TimerRegistry:
                 # 同一 on_load 窗口内重名 = 插件代码 bug
                 raise TimerError(f"定时器重名：插件 {owner!r} 已注册过 {name!r}")
             old.cancel()  # 跨窗口（热重载后 on_load 重跑）：先取消旧任务再注册新任务
+        self._specs[key] = (kind, callback, args)
         self._windows[key] = self._window_id
-        self._tasks[key] = asyncio.create_task(runner(key, *args), name=f"timer:{owner}:{name}")
+        self._start(key, kind, callback, args)
+
+    def _start(
+        self, key: tuple[str, str], kind: str, callback: Callable[[], Awaitable[None]], args: tuple
+    ) -> None:
+        """按规格创建任务（注册与恢复共用）。"""
+        runner = self._run_every if kind == "every" else self._run_daily
+        self._tasks[key] = asyncio.create_task(
+            runner(key, callback, *args), name=f"timer:{key[0]}:{key[1]}"
+        )
 
     # ---------- 取消 ----------
 
@@ -125,10 +138,51 @@ class TimerRegistry:
 
     def cancel_plugin(self, plugin_name: str) -> None:
         """整组摘除某插件的全部定时器（禁用 / 卸载 / 热重载时由框架兜底调用）。"""
-        for key in [k for k in self._tasks if k[0] == plugin_name]:
+        keys = {k for k in self._tasks if k[0] == plugin_name} | {
+            k for k in self._specs if k[0] == plugin_name
+        }
+        for key in keys:
             self._cancel_key(key)
 
+    def suspend(self, plugin_name: str) -> dict[tuple[str, str], tuple[str, Callable[..., Awaitable[None]], tuple]]:
+        """挂起某插件的全部定时器：取消任务、保留注册规格，返回快照。
+
+        用于热重载：先停掉旧实例的定时任务（避免与新实例同名定时器抢跑），
+        但把规格留在快照里 —— 重载失败时可按 resume 原样恢复，不让定时任务静默死亡。
+        快照里的规格同时从 _specs 移出，成功重载后直接丢弃快照即可（无需再 cancel）。
+        """
+        snapshot: dict[tuple[str, str], tuple[str, Callable[..., Awaitable[None]], tuple]] = {}
+        for key in [k for k in self._specs if k[0] == plugin_name]:
+            snapshot[key] = self._specs.pop(key)
+        for key in [k for k in self._tasks if k[0] == plugin_name]:
+            self._cancel_task(key)
+        for key in [k for k in self._windows if k[0] == plugin_name]:
+            self._windows.pop(key, None)
+        return snapshot
+
+    def resume(
+        self, plugin_name: str, snapshot: dict[tuple[str, str], tuple[str, Callable[..., Awaitable[None]], tuple]]
+    ) -> None:
+        """按快照重建某插件的定时任务（只读快照，不依赖 _specs 残留）。
+
+        同一 (插件, 定时器名) 若已有任务（例如新实例 on_load 已注册过），先取消再重建，
+        保证落到旧实例的注册规格上，且不会留下两条同名任务。
+        """
+        for key, (kind, callback, args) in snapshot.items():
+            if key[0] != plugin_name:
+                continue
+            self._cancel_task(key)
+            self._specs[key] = (kind, callback, args)
+            self._windows[key] = self._window_id
+            self._start(key, kind, callback, args)
+
     def _cancel_key(self, key: tuple[str, str]) -> None:
+        """彻底移除：任务、归属窗口与注册规格一并丢弃。"""
+        self._specs.pop(key, None)
+        self._cancel_task(key)
+
+    def _cancel_task(self, key: tuple[str, str]) -> None:
+        """只停任务（保留注册规格，供 suspend / resume 使用）。"""
         task = self._tasks.pop(key, None)
         self._windows.pop(key, None)
         if task is not None and not task.done():

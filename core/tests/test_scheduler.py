@@ -257,3 +257,75 @@ def test_enable_re_registers_timers(env):
         return p.hits - frozen
 
     assert asyncio.run(drive()) >= 1, "启用后定时器应恢复触发"
+
+
+# ---------- 集成：热重载（缺陷 A：on_load 归属窗口 / 缺陷 B：失败恢复定时器） ----------
+
+
+def test_reload_keeps_timers_firing(env):
+    """正常重载：ok=True（on_load 内注册定时器不再报归属错误），且新实例定时器继续触发。
+
+    缺陷 A：reload 的 on_load 前没设归属窗口 → 任何注册定时器的插件热重载必失败。
+    """
+    _write_plugin(env.dir, "alpha")
+
+    async def drive() -> tuple[dict, int]:
+        m = PluginManager(str(env.dir), framework=env.framework)
+        await m.load_all()
+        p = m.plugins["alpha"]
+        await asyncio.sleep(0.1)
+        assert p.hits >= 2, "加载后定时器没跑起来，前置条件不成立"
+        result = await m.reload("alpha")
+        await asyncio.sleep(0.15)
+        return result, m.plugins["alpha"].hits
+
+    result, hits = asyncio.run(drive())
+    assert result == {"ok": True}, f"热重载失败：{result}"
+    assert hits >= 2, "重载后新实例的定时器没有触发"
+
+
+def test_failed_reload_restores_old_timers(env):
+    """重载失败（新 main.py 语法错）：保留旧实例，且旧实例定时器被恢复继续触发。
+
+    缺陷 B：suspend 后失败分支不 resume → 命令可用但定时任务静默死亡。
+    """
+    _write_plugin(env.dir, "alpha")
+
+    async def drive() -> tuple[dict, int, int, bool]:
+        m = PluginManager(str(env.dir), framework=env.framework)
+        await m.load_all()
+        old = m.plugins["alpha"]
+        await asyncio.sleep(0.1)
+        before = old.hits
+        assert before >= 2, "加载后定时器没跑起来，前置条件不成立"
+        (env.dir / "alpha" / "main.py").write_text("def broken(:\n", encoding="utf-8")
+        result = await m.reload("alpha")
+        await asyncio.sleep(0.15)
+        return result, before, old.hits, m.plugins["alpha"] is old
+
+    result, before, after, same_instance = asyncio.run(drive())
+    assert result["ok"] is False
+    assert same_instance, "重载失败应保留旧实例"
+    assert after > before, f"旧实例定时器没有恢复触发（{before} -> {after}）"
+
+
+def test_failed_then_successful_reload_has_no_duplicate_timers(env):
+    """失败重载后再成功重载：同名定时器只有一条（不重复注册、不残留旧快照）。"""
+    _write_plugin(env.dir, "alpha")
+
+    async def drive() -> tuple[dict, list[tuple[str, str]]]:
+        m = PluginManager(str(env.dir), framework=env.framework)
+        await m.load_all()
+        await asyncio.sleep(0.1)
+        (env.dir / "alpha" / "main.py").write_text("def broken(:\n", encoding="utf-8")
+        failed = await m.reload("alpha")
+        assert failed["ok"] is False, "前置条件：语法错误的重载应先失败"
+        _write_plugin(env.dir, "alpha")  # 修复源码后再次重载
+        ok = await m.reload("alpha")
+        await asyncio.sleep(0.15)
+        keys = sorted(k for k in env.framework.timers._tasks if k[0] == "alpha")
+        return ok, keys
+
+    ok, keys = asyncio.run(drive())
+    assert ok == {"ok": True}
+    assert keys == [("alpha", "tick")], f"同名定时器重复注册或残留：{keys}"
