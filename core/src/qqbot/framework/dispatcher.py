@@ -1,8 +1,11 @@
 """消息分发器：创建回复上下文、发布事件、解析并执行插件命令。"""
 
 import re
+import time
 from dataclasses import dataclass, replace
 from typing import Any
+
+from sqlmodel import select
 
 from qqbot.command.parser import parse
 from qqbot.framework.bus import EventBus
@@ -14,6 +17,8 @@ from qqbot.framework.sender import event_scene, reply_credential
 from qqbot.logging import get_logger
 from qqbot.plugin import permission
 from qqbot.plugin.context import PluginContext
+from qqbot.storage import db as storage_db
+from qqbot.storage import models as storage_models
 
 log = get_logger("dispatcher")
 
@@ -64,6 +69,33 @@ def _strip_bot_mentions(content: str, event: MessageEvent) -> tuple[str, bool]:
     at_bot = any(_is_bot_mention(oid, bot_ids, mention_ids) for oid in ids)
     # any() = 只要有一个 @ 的是机器人就算命中；判定规则见 _is_bot_mention 注释
     return rest, at_bot
+
+
+def _record_command_use(plugin_name: str, command: str) -> None:
+    """命令使用统计 upsert（plugin+command 唯一）：count+1、last_used_at=now。
+
+    由 dispatcher 在权限检查通过之后、调用 handler 之前调用——**全框架唯一计数点**
+    （slash 兜底 / 配置前缀双路径都汇聚到 _run_command，不会重复计数）。
+    写库异常由调用方兜底（log.warning，不影响命令执行）。
+    """
+    now = int(time.time())
+    with storage_db.get_session() as session:
+        row = session.exec(
+            select(storage_models.CommandStat).where(
+                storage_models.CommandStat.plugin == plugin_name,
+                storage_models.CommandStat.command == command,
+            )
+        ).first()
+        if row is None:
+            session.add(
+                storage_models.CommandStat(
+                    plugin=plugin_name, command=command, count=1, last_used_at=now
+                )
+            )
+        else:
+            row.count += 1
+            row.last_used_at = now
+        session.commit()
 
 
 @dataclass
@@ -335,6 +367,15 @@ class Dispatcher:
             except Exception:
                 log.debug("权限不足提示回复失败", exc_info=True)
             return DispatchResult(error="权限不足")
+
+        # f1. 命令使用统计：权限检查通过之后、调用 handler 之前才计数
+        #     （权限被拒 / 插件禁用的不进账；写库失败只告警，绝不让记账失败影响命令执行）
+        try:
+            _record_command_use(cmd.plugin_name, cmd.name)
+        except Exception:
+            log.warning(
+                "命令使用统计写库失败：plugin={} command={}", cmd.plugin_name, name, exc_info=True
+            )
 
         # g. 执行命令处理器：插件异常仅记录，不崩溃主流程
         try:

@@ -2,6 +2,7 @@
 
 import time
 
+from sqlalchemy import UniqueConstraint
 from sqlmodel import Field, SQLModel
 
 
@@ -91,3 +92,18 @@ class Message(SQLModel, table=True):
     direction: str = Field(default="in")
     timestamp: int = Field(default_factory=_now)  # 消息事件时间戳（秒）
     created_at: int = Field(default_factory=_now)  # 入库时间戳（秒）
+
+
+class CommandStat(SQLModel, table=True):
+    """命令使用统计：plugin + command 唯一，命中一次 count+1（dispatcher 单点计数）。"""
+
+    __tablename__ = "command_stats"
+    __table_args__ = (
+        UniqueConstraint("plugin", "command", name="uq_command_stats_plugin_command"),
+    )
+
+    id: int | None = Field(default=None, primary_key=True)
+    plugin: str
+    command: str
+    count: int = 0
+    last_used_at: int = Field(default_factory=_now)

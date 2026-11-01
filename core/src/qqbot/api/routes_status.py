@@ -5,8 +5,11 @@ from collections import deque
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
+from sqlmodel import select
 
 from qqbot.api import auth
+from qqbot.storage import db as storage_db
+from qqbot.storage import models as storage_models
 
 router = APIRouter(dependencies=[Depends(auth.verify_token)])
 
@@ -127,3 +130,22 @@ async def get_stats(request: Request) -> dict:
         "plugin_count": plugin_count,
         "config_load_failed": bool(getattr(app.state, "config_load_failed", False)),
     }
+
+
+@router.get("/api/stats/commands")
+async def get_command_stats(limit: int = 50) -> list[dict]:
+    """命令使用统计（command_stats 表，dispatcher 单点计数的落库结果），按 count 降序。"""
+    limit = max(1, limit)
+    with storage_db.get_session() as session:
+        rows = session.exec(
+            select(storage_models.CommandStat)
+            .order_by(
+                storage_models.CommandStat.count.desc(),
+                storage_models.CommandStat.last_used_at.desc(),  # 次序键：同 count 稳定排序
+            )
+            .limit(limit)
+        ).all()
+    return [
+        {"plugin": r.plugin, "command": r.command, "count": r.count, "last_used_at": r.last_used_at}
+        for r in rows
+    ]
