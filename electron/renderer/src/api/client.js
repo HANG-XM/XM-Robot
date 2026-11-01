@@ -119,3 +119,22 @@ export async function put(url, data, config) {
 export async function del(url, config) {
   return (await (await ensure()).delete(url, config)).data;
 }
+
+/**
+ * 下载文件（blob）：带 Content-Disposition 文件名解析，拿不到就用 fallbackName。
+ * 供 CSV 导出等接口使用 —— 走 get 会把响应当 JSON 解析，二进制必须单独走这里。
+ */
+export async function download(url, fallbackName) {
+  const http = await ensure();
+  const res = await http.get(url, { responseType: "blob" });
+  let name = fallbackName;
+  const cd = res.headers["content-disposition"] || "";
+  const m = cd.match(/filename="?([^";]+)"?/);
+  if (m) name = decodeURIComponent(m[1]);
+  const objectUrl = URL.createObjectURL(res.data);
+  const a = document.createElement("a");
+  a.href = objectUrl;
+  a.download = name;
+  a.click();
+  URL.revokeObjectURL(objectUrl);
+}

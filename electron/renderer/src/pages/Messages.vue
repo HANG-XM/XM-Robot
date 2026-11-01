@@ -1,15 +1,28 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
-import { NCard, NDataTable, NDatePicker, NRadioButton, NRadioGroup, NSpace } from "naive-ui";
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue";
+import {
+  NButton,
+  NCard,
+  NDataTable,
+  NDatePicker,
+  NInput,
+  NRadioButton,
+  NRadioGroup,
+  NSelect,
+  NSpace,
+  useMessage,
+} from "naive-ui";
 import CtxMenu from "../components/CtxMenu.vue";
 import EmptyState from "../components/EmptyState.vue";
 import MessageBubble from "../components/MessageBubble.vue";
 import PageHeader from "../components/PageHeader.vue";
 import { closeCtxMenu } from "../components/ctxMenu";
+import { download, get } from "../api/client";
 import { useMessagesStore } from "../stores/messages";
 
 const store = useMessagesStore();
-const view = ref("bubble"); // bubble / table
+const message = useMessage();
+const mode = ref("live"); // live：实时流（原逻辑）/ history：历史检索（落库查询）
 
 /** 时间列：当天只显示时分秒，跨天才带日期 —— 不引 dayjs，两行够用。 */
 function timeCell(timestamp) {
@@ -20,6 +33,10 @@ function timeCell(timestamp) {
   const md = `${d.getMonth() + 1}-${String(d.getDate()).padStart(2, "0")}`;
   return `${md} ${hms}`;
 }
+
+// ---------- 实时流（原逻辑保持不动） ----------
+
+const view = ref("bubble"); // bubble / table
 
 const columns = [
   {
@@ -85,6 +102,109 @@ const displayItems = computed(() => {
   return items;
 });
 
+// ---------- 历史检索（/api/messages 落库查询） ----------
+
+const PAGE_SIZE = 50;
+const historyForm = reactive({
+  direction: null, // null / in / out
+  user: "",
+  group: "",
+  keyword: "",
+  range: null, // [起, 止] epoch 毫秒
+});
+const historyRows = ref([]);
+const historyTotal = ref(0);
+const historyPage = ref(1);
+const historyLoading = ref(false);
+
+const directionOptions = [
+  { label: "全部", value: null },
+  { label: "收到", value: "in" },
+  { label: "发出", value: "out" },
+];
+
+/** 把当前过滤条件拼成查询参数（检索与导出共用）。 */
+function historyParams(page) {
+  const q = new URLSearchParams();
+  if (historyForm.direction) q.set("direction", historyForm.direction);
+  if (historyForm.user.trim()) q.set("user_openid", historyForm.user.trim());
+  if (historyForm.group.trim()) q.set("group_openid", historyForm.group.trim());
+  if (historyForm.keyword.trim()) q.set("keyword", historyForm.keyword.trim());
+  if (historyForm.range) {
+    q.set("start_ts", String(Math.floor(historyForm.range[0] / 1000)));
+    q.set("end_ts", String(Math.floor(historyForm.range[1] / 1000)));
+  }
+  if (page) q.set("page", String(page));
+  q.set("page_size", String(PAGE_SIZE));
+  return q;
+}
+
+async function queryHistory(page = 1) {
+  historyLoading.value = true;
+  try {
+    const data = await get(`/api/messages?${historyParams(page).toString()}`);
+    historyRows.value = data.items || [];
+    historyTotal.value = data.total || 0;
+    historyPage.value = data.page || page;
+  } catch (e) {
+    message.error(`查询失败：${e.response?.data?.detail || e.message}`);
+  } finally {
+    historyLoading.value = false;
+  }
+}
+
+/** 导出当前过滤条件命中的全部消息（不受分页影响）。 */
+async function exportHistory() {
+  try {
+    await download(`/api/messages/export?${historyParams().toString()}`, "messages.csv");
+  } catch (e) {
+    // blob 错误响应（如导出超限 400）要先读出文本再解析 detail
+    let detail = e.response?.statusText || e.message;
+    if (e.response?.data instanceof Blob) {
+      try {
+        detail = JSON.parse(await e.response.data.text()).detail || detail;
+      } catch {
+        /* 保留默认 detail */
+      }
+    }
+    message.error(`导出失败：${detail}`);
+  }
+}
+
+function onHistoryPage(page) {
+  queryHistory(page);
+}
+
+const historyColumns = [
+  {
+    title: "时间",
+    key: "timestamp",
+    width: 150,
+    render: (row) => timeCell(row.timestamp),
+  },
+  {
+    title: "方向",
+    key: "direction",
+    width: 60,
+    render: (row) => (row.direction === "out" ? "发出" : "收到"),
+  },
+  {
+    title: "场景",
+    key: "message_scene",
+    width: 70,
+    render: (row) => (row.message_scene === "c2c" ? "单聊" : "群聊"),
+  },
+  { title: "用户", key: "user_openid", width: 150, ellipsis: true },
+  { title: "群", key: "group_openid", width: 150, ellipsis: true },
+  { title: "内容", key: "content", ellipsis: true },
+];
+
+const historyPagination = computed(() => ({
+  page: historyPage.value,
+  pageSize: PAGE_SIZE,
+  itemCount: historyTotal.value,
+}));
+
 // 数据由 App.vue 常驻 /ws/events 写入 store；进入页面时为空则拉一次历史
 onMounted(() => {
   if (store.list.length === 0) {
@@ -107,51 +227,121 @@ onBeforeUnmount(() => {
     <page-header title="消息流" subtitle="实时收发的消息记录" />
 
     <n-space class="toolbar" :size="8">
-      <n-radio-group v-model:value="view" size="small">
-        <n-radio-button value="bubble">气泡视图</n-radio-button>
-        <n-radio-button value="table">表格视图</n-radio-button>
+      <n-radio-group v-model:value="mode" size="small">
+        <n-radio-button value="live">实时流</n-radio-button>
+        <n-radio-button value="history">历史检索</n-radio-button>
       </n-radio-group>
-      <n-radio-group v-model:value="store.sceneFilter" size="small">
-        <n-radio-button value="all">全部</n-radio-button>
-        <n-radio-button value="c2c">单聊</n-radio-button>
-        <n-radio-button value="group">群聊</n-radio-button>
-      </n-radio-group>
-      <n-radio-group :value="store.order" size="small" @update:value="store.setOrder">
-        <n-radio-button value="asc" title="时间正序：旧的在上">正序</n-radio-button>
-        <n-radio-button value="desc" title="时间逆序：新的在上">逆序</n-radio-button>
-      </n-radio-group>
-      <n-date-picker
-        v-model:value="store.timeRange"
-        type="datetimerange"
-        size="small"
-        clearable
-        style="width: 360px"
-        start-placeholder="开始时间"
-        end-placeholder="结束时间"
-      />
+      <template v-if="mode === 'live'">
+        <n-radio-group v-model:value="view" size="small">
+          <n-radio-button value="bubble">气泡视图</n-radio-button>
+          <n-radio-button value="table">表格视图</n-radio-button>
+        </n-radio-group>
+        <n-radio-group v-model:value="store.sceneFilter" size="small">
+          <n-radio-button value="all">全部</n-radio-button>
+          <n-radio-button value="c2c">单聊</n-radio-button>
+          <n-radio-button value="group">群聊</n-radio-button>
+        </n-radio-group>
+        <n-radio-group :value="store.order" size="small" @update:value="store.setOrder">
+          <n-radio-button value="asc" title="时间正序：旧的在上">正序</n-radio-button>
+          <n-radio-button value="desc" title="时间逆序：新的在上">逆序</n-radio-button>
+        </n-radio-group>
+        <n-date-picker
+          v-model:value="store.timeRange"
+          type="datetimerange"
+          size="small"
+          clearable
+          style="width: 360px"
+          start-placeholder="开始时间"
+          end-placeholder="结束时间"
+        />
+      </template>
     </n-space>
 
-    <n-card v-if="view === 'bubble'" size="small" class="bubble-card" style="flex: 1; overflow: auto">
-      <div class="stream">
-        <template v-for="item in displayItems" :key="item.uid">
-          <div v-if="item.divider" class="day-divider"><span>{{ item.label }}</span></div>
-          <message-bubble v-else :msg="item" />
-        </template>
-        <empty-state
-          v-if="!store.displayed.length"
-          text="还没有消息，去 QQ 群里说句话试试"
-          :sub="`当前只展示已加载的最近 ${store.list.length} 条，更早的记录请到「关于 → 数据目录」查看`"
-        />
-      </div>
-    </n-card>
-    <n-data-table
-      v-else
-      :key="tableKey"
-      :columns="columns"
-      :data="store.displayed"
-      size="small"
-      :pagination="{ pageSize: 20 }"
-    />
+    <!-- 实时流：内存 store（最近 1000 条） -->
+    <template v-if="mode === 'live'">
+      <n-card v-if="view === 'bubble'" size="small" class="bubble-card" style="flex: 1; overflow: auto">
+        <div class="stream">
+          <template v-for="item in displayItems" :key="item.uid">
+            <div v-if="item.divider" class="day-divider"><span>{{ item.label }}</span></div>
+            <message-bubble v-else :msg="item" />
+          </template>
+          <empty-state
+            v-if="!store.displayed.length"
+            text="还没有消息，去 QQ 群里说句话试试"
+            :sub="`当前只展示已加载的最近 ${store.list.length} 条，更早的记录请切换到「历史检索」`"
+          />
+        </div>
+      </n-card>
+      <n-data-table
+        v-else
+        :key="tableKey"
+        :columns="columns"
+        :data="store.displayed"
+        size="small"
+        :pagination="{ pageSize: 20 }"
+      />
+    </template>
+
+    <!-- 历史检索：落库全量查询 + CSV 导出 -->
+    <template v-else>
+      <n-card size="small" class="filter-card">
+        <n-space :size="8" align="center" :wrap="true">
+          <n-select
+            v-model:value="historyForm.direction"
+            :options="directionOptions"
+            size="small"
+            style="width: 90px"
+          />
+          <n-input
+            v-model:value="historyForm.user"
+            size="small"
+            placeholder="用户 openid"
+            clearable
+            style="width: 180px"
+          />
+          <n-input
+            v-model:value="historyForm.group"
+            size="small"
+            placeholder="群 openid"
+            clearable
+            style="width: 180px"
+          />
+          <n-input
+            v-model:value="historyForm.keyword"
+            size="small"
+            placeholder="内容关键词"
+            clearable
+            style="width: 180px"
+            @keyup.enter="queryHistory(1)"
+          />
+          <n-date-picker
+            v-model:value="historyForm.range"
+            type="datetimerange"
+            size="small"
+            clearable
+            style="width: 340px"
+            start-placeholder="开始时间"
+            end-placeholder="结束时间"
+          />
+          <n-button type="primary" size="small" :loading="historyLoading" @click="queryHistory(1)">
+            查询
+          </n-button>
+          <n-button size="small" :disabled="historyLoading" @click="exportHistory">导出 CSV</n-button>
+        </n-space>
+      </n-card>
+      <n-data-table
+        class="history-table"
+        :columns="historyColumns"
+        :data="historyRows"
+        :remote="true"
+        :pagination="historyPagination"
+        :loading="historyLoading"
+        size="small"
+        flex-height
+        @update:page="onHistoryPage"
+      />
+    </template>
+
     <!-- 右键菜单本体：全页只渲染这一份，开/关由共享状态驱动 -->
     <ctx-menu />
   </div>
@@ -178,4 +368,8 @@ onBeforeUnmount(() => {
   height: 1px;
   background: var(--border);
 }
+
+/* 历史检索：过滤卡固定高，表格占满剩余空间滚动 */
+.filter-card { margin-bottom: 12px; flex: none; }
+.history-table { flex: 1; min-height: 0; }
 </style>
