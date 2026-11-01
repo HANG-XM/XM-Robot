@@ -243,13 +243,19 @@ class MessageSender:
 
         card 也必须落文本：msg_type=8 的 content/markdown 都是空的，只记这两个字段
         会让消息流里出现一个**空气泡**（前端只有 msg_type==7 的「[媒体消息]」兜底）。
+
+        写库与广播的字段集合**刻意不同**（见 row / payload 两处注释）：
+        `message_scene` 只进广播、不进库 —— messages 表没有这一列，前端回填时
+        由 /api/messages/recent 现推；若混在一起交给 ORM，会靠 SQLModel 的
+        「未知字段静默忽略」兜住，哪天策略一变就成了写库失败。
         """
         sent_content = content or ""
         if card and card.get("content", {}).get("title"):
             sent_content = f"[图文卡片] {card['content']['title']}"
         elif markdown and markdown.get("content"):
             sent_content = markdown["content"]
-        payload = {
+        # row：messages 表的真实列（与 models.Message 字段一一对应，多一个都不给）
+        row = {
             "msg_id": msg_id or "",
             "event_type": "",
             "user_openid": getattr(event, "user_openid", None),
@@ -257,15 +263,16 @@ class MessageSender:
             "content": sent_content,
             "message_type": msg_type,
             "direction": "out",
-            "message_scene": event_scene(event),
             "timestamp": int(time.time()),
         }
+        # payload：WS 契约（electron 消息流按 message_scene 做场景过滤，实时路径只认它）
+        payload = {**row, "message_scene": event_scene(event)}
         try:
             from qqbot.storage import models as storage_models
             from qqbot.storage.db import get_session
 
             with get_session() as session:
-                session.add(storage_models.Message(**payload))
+                session.add(storage_models.Message(**row))
                 session.commit()
         except Exception:
             log.warning("发送消息写库失败（不影响发送）", exc_info=True)

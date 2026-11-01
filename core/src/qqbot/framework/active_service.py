@@ -84,7 +84,7 @@ class ActiveMessageService:
         """互动召回消息（is_wakeup=True，与 msg_id/event_id 互斥）。"""
         self._require_api()
         try:
-            return await self.api.post_c2c_message(
+            result = await self.api.post_c2c_message(
                 openid=user_openid,
                 msg_type=0,
                 content=content,
@@ -101,6 +101,9 @@ class ActiveMessageService:
                     f"互动召回无权限(40034102)：user={user_openid}"
                 ) from e
             raise
+        # 召回也是一条真实发出去的单聊消息，同样要能在消息流里看到
+        await self._record_sent("c2c", user_openid, content, 0, result)
+        return result
 
     def get_quota(self) -> dict:
         """当日主动消息用量：{date, limit, items: [{target_id, scene, count}]}。"""
@@ -139,7 +142,64 @@ class ActiveMessageService:
                 result = await self._send_with_retry(scene, target_id, content, msg_type)
                 self._last_sent[target_id] = time.monotonic()
                 self._increment(target_id, scene)
+                # c. 记账：写 messages(direction=out) + 广播 message.sent
+                #    顺序上放在额度计数之后 —— 额度是「平台用掉了多少次」，记账是
+                #    「界面上看得到什么」，两者互不依赖，任一失败都不能回滚另一个。
+                await self._record_sent(scene, target_id, content, msg_type, result)
                 return result
+
+    async def _record_sent(
+        self,
+        scene: str,
+        target_id: str,
+        content: str,
+        msg_type: int,
+        result: Any,
+    ) -> None:
+        """主动消息发出后的记账：messages 表 direction=out + 广播 message.sent。
+
+        口径与 `MessageSender._record_sent` 一致：只在成功出口调用，两个副作用
+        各自兜底（写库/广播失败只记 warning，绝不影响发送结果本身）。
+
+        **result 为 None 时不记账**：botpy 的 `_http.request` 超时/连接重置会静默
+        返回 None，此时是否送达未知。写一条 out 行会让消息流显示一条「可能没到」
+        的消息，与 sender 图文卡片出口的判定保持一致。
+
+        `message_scene` 只进广播不进库 —— messages 表没有这一列，前端回填时由
+        /api/messages/recent 按 group_openid 现推。
+        """
+        if result is None:
+            log.warning(
+                "主动消息未收到响应（超时或连接中断，是否送达未知），不写消息流："
+                "scene={} target={}", scene, target_id,
+            )
+            return
+        is_group = scene == "group"
+        # row：messages 表的真实列（与 models.Message 字段一一对应）
+        row = {
+            # 主动消息没有触发消息的 msg_id 可复用（被动回复才复用），留空
+            "msg_id": "",
+            "event_type": "",
+            "user_openid": None if is_group else target_id,
+            "group_openid": target_id if is_group else None,
+            "content": content,
+            "message_type": msg_type,
+            "direction": "out",
+            "timestamp": int(time.time()),
+        }
+        # payload：WS 契约（electron 消息流按 message_scene 做场景过滤）
+        payload = {**row, "message_scene": scene}
+        try:
+            with self._storage.get_session() as session:
+                session.add(models.Message(**row))
+                session.commit()
+        except Exception:
+            log.warning("主动消息写库失败（不影响发送）", exc_info=True)
+        if self.bus is not None:
+            try:
+                await self.bus.publish("message.sent", payload)
+            except Exception:
+                log.warning("message.sent 总线广播失败（不影响发送）", exc_info=True)
 
     def _relation_lock(self, target_id: str) -> asyncio.Lock:
         """取 target 级互斥锁（同一 target 的间隔与配额串行化）。

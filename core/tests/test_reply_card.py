@@ -244,3 +244,58 @@ def test_reply_card_records_readable_text(probe_db):
     assert row.message_type == 8
     assert row.content == f"[图文卡片] {TITLE}"
     assert row.msg_id == "MSG1"
+
+
+def test_reply_records_row_matching_table_columns(probe_db, monkeypatch):
+    """写库字段与广播字段刻意不同：message_scene 只在广播里（表里没这一列）。
+
+    断言写库 kwargs 与 models.Message 的列**完全一致**：混进多余字段时，ORM 会
+    靠 SQLModel「未知字段静默忽略」兜住 —— 这层隐式兜底不该当成契约，所以钉死
+    字段集合，任一侧漂移都要变红。
+    """
+    from qqbot.storage import models as storage_models
+
+    columns = set(storage_models.Message.model_fields) - {"id", "created_at"}
+    captured: dict = {}
+
+    class SpyMessage:
+        """只收字段、不入库：抛错会被 _record_sent 的兜底吞掉，不影响发送结果。"""
+
+        def __init__(self, **kw):
+            captured.update(kw)
+            raise RuntimeError("只收字段")
+
+    class Bus:
+        def __init__(self):
+            self.events = []
+
+        async def publish(self, topic, payload):
+            self.events.append((topic, payload))
+
+    class OkApi:
+        """普通被动回复（markdown）走 SDK 快路径，返回成功。"""
+
+        async def post_group_message(self, **kw):
+            return {"id": "M-OK"}
+
+        async def post_c2c_message(self, **kw):
+            return {"id": "M-OK"}
+
+    monkeypatch.setattr(storage_models, "Message", SpyMessage)
+
+    rm = ReplyManager()
+    rm.create_context("MSG1", "GROUP_AT_MESSAGE_CREATE", "group")
+    bus = Bus()
+    sender = MessageSender(api=OkApi(), reply_manager=rm, bus=bus)
+
+    asyncio.run(sender.reply_markdown(_group_event(), "## hi"))
+
+    assert set(captured) == columns
+    assert "message_scene" not in captured
+    assert captured["direction"] == "out"
+    assert captured["message_type"] == 2
+    assert captured["content"] == "## hi"
+
+    topic, payload = bus.events[0]
+    assert topic == "message.sent"
+    assert payload["message_scene"] == "group"  # 实时过滤只认这个
