@@ -43,6 +43,10 @@ class InteractionError(QQBotFrameworkError):
     """
 
 
+class TimerError(QQBotFrameworkError):
+    """定时任务注册/参数错误（同插件内重名、非法间隔 / 时刻等）。"""
+
+
 class RecallError(QQBotFrameworkError):
     """撤回消息失败（超时限 / 无权限 / 参数无效等平台拒绝）。
 

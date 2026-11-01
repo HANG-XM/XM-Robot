@@ -10,7 +10,6 @@
 import json
 import sys
 from collections import defaultdict
-from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -59,6 +58,10 @@ class PluginManager:
         # 持久化的禁用名单（load_all 时从 KV 读入；enable/disable 时写回）
         self._disabled: set[str] = set()
         self._kv = KVStore(KV_NAMESPACE, storage_db)
+
+    def _timers(self):
+        """framework.timers（TimerRegistry）。framework 未注入或未挂定时器时为 None。"""
+        return getattr(self.framework, "timers", None)
 
     # ---------- 禁用状态持久化 ----------
 
@@ -119,14 +122,23 @@ class PluginManager:
             return plugin
 
         # d. on_load 失败：把刚注册的命令与模块全部摘掉，不留在插件列表里
+        timers = self._timers()
+        if timers is not None:
+            # 归属窗口：on_load 期间注册的定时器记到当前插件名下（try/finally 恢复）
+            timers.set_current_plugin(plugin.name)
         try:
             await plugin.on_load(self.framework)
         except Exception:
             self._config_defaults.pop(plugin.name, None)
             self.command_registry.unregister_plugin(plugin.name)
+            if timers is not None:
+                timers.cancel_plugin(plugin.name)  # on_load 半路注册的定时器一并回滚
             unload_module(plugin.name)
             log.exception("插件 on_load 失败：{}（已回滚，不影响其他插件）", plugin_dir.name)
             return None
+        finally:
+            if timers is not None:
+                timers.set_current_plugin(None)
 
         self.plugins[plugin.name] = plugin
         self.plugin_dirs[plugin.name] = plugin_dir
@@ -134,11 +146,33 @@ class PluginManager:
         self._bind_events(plugin)
         return plugin
 
+    async def _run_on_unload(
+        self, name: str, plugin: Plugin, fail_template: str, *, cancel_timers: bool = True
+    ) -> None:
+        """调 on_unload 的统一收尾；cancel_timers=True 时先整组摘定时器（框架兜底）。
+
+        摘除必须先于 on_unload：不能指望插件自己清理。热重载成功路径传
+        cancel_timers=False——旧定时器在换装前已提前摘除，此时再摘会把新实例
+        on_load 刚注册的同名定时器误杀。
+        """
+        timers = self._timers()
+        if timers is not None and cancel_timers:
+            timers.cancel_plugin(name)
+        if timers is not None:
+            # on_unload 窗口内同样设归属上下文：插件手动 timers.cancel(name) 可定位自己
+            timers.set_current_plugin(name)
+        try:
+            await plugin.on_unload()
+        except Exception:
+            log.exception(fail_template, name)
+        finally:
+            if timers is not None:
+                timers.set_current_plugin(None)
+
     async def unload_all(self) -> None:
         """卸载全部插件（核心退出时调用）。"""
         for name, plugin in list(self.plugins.items()):
-            with suppress(Exception):
-                await plugin.on_unload()
+            await self._run_on_unload(name, plugin, "插件卸载钩子异常：{}")
             self.command_registry.unregister_plugin(name)
             self.unbind_events(name)
             unload_module(name)
@@ -228,14 +262,22 @@ class PluginManager:
         if self._enabled.get(name, False):
             return {"ok": True}
         plugin = self.plugins[name]
+        timers = self._timers()
+        if timers is not None:
+            timers.set_current_plugin(name)
         try:
             await plugin.on_load(self.framework)
         except Exception as e:
             # on_load 失败：插件实际没起来，保持禁用并回滚本次可能的部分注册
             self.command_registry.unregister_plugin(name)
             self.unbind_events(name)
+            if timers is not None:
+                timers.cancel_plugin(name)  # on_load 半路注册的定时器一并回滚
             log.exception("插件启用失败（on_load 异常，保持禁用）：{}", name)
             return {"ok": False, "error": repr(e)}
+        finally:
+            if timers is not None:
+                timers.set_current_plugin(None)
         self._enabled[name] = True
         self._disabled.discard(name)
         self._save_disabled()
@@ -257,10 +299,8 @@ class PluginManager:
         plugin = self.plugins[name]
         self.command_registry.unregister_plugin(name)
         self.unbind_events(name)
-        try:
-            await plugin.on_unload()
-        except Exception:
-            log.exception("插件禁用时 on_unload 异常（命令与事件已摘除）：{}", name)
+        # 定时器兜底摘除在 _run_on_unload 内（先于 on_unload，禁用后必须停）
+        await self._run_on_unload(name, plugin, "插件禁用时 on_unload 异常（命令与事件已摘除）：{}")
         self._enabled[name] = False
         self._disabled.add(name)
         self._save_disabled()
@@ -283,6 +323,13 @@ class PluginManager:
         # 同名重载时旧插件独有、新插件没有的命令会残留且指向已卸载的旧实例
         self.command_registry.unregister_plugin(name)
         self.unbind_events(name)
+        # 旧实例的定时器现在就摘（先于新实例 on_load）：热重载会重跑 on_load 重注册
+        # 同名定时器，若拖到 old.on_unload 时再摘，会把新实例刚注册的一起误杀。
+        # 代价：重载失败保留旧实例时定时器不恢复（旧实例继续运行但定时任务暂停，
+        # 再次重载成功后恢复）。
+        timers = self._timers()
+        if timers is not None:
+            timers.cancel_plugin(name)
         # 快照现有插件模块，供失败时完整回滚
         before_modules = {
             k: v for k, v in sys.modules.items() if k.startswith("qqbot_plugin_")
@@ -307,17 +354,17 @@ class PluginManager:
             await new_plugin.on_load(self.framework)
         except Exception as e:
             self.command_registry.unregister_plugin(new_name)
+            if timers is not None:
+                timers.cancel_plugin(new_name)  # 新实例半路注册的定时器一并回滚
             self._restore_modules(before_modules)
             _register_commands(old, name, self.command_registry)
             self._bind_events(old)
             log.exception("插件 on_load 失败（已回滚保留旧实例）：{}", name)
             return {"ok": False, "error": repr(e)}
 
-        # c. 加载成功：卸载旧实例并替换
-        try:
-            await old.on_unload()
-        except Exception:
-            log.exception("插件卸载钩子异常：{}", name)
+        # c. 加载成功：卸载旧实例并替换（旧定时器已提前摘除，此处不再摘，
+        #    否则会把新实例 on_load 刚注册的同名定时器误杀）
+        await self._run_on_unload(name, old, "插件卸载钩子异常：{}", cancel_timers=False)
         if new_name != name:
             self.command_registry.unregister_plugin(name)
             self.unbind_events(name)
@@ -340,8 +387,7 @@ class PluginManager:
             # 禁用状态下必须再次停掉生命周期，否则「已禁用」插件继续收消息
             self.command_registry.unregister_plugin(new_name)
             self.unbind_events(new_name)
-            with suppress(Exception):
-                await new_plugin.on_unload()
+            await self._run_on_unload(new_name, new_plugin, "插件卸载钩子异常：{}")
         log.info("插件重载完成：{}（目录：{}）", new_name, plugin_dir.name)
         return {"ok": True}
 

@@ -21,6 +21,7 @@ from qqbot.framework.menu_panel import MenuPanelService
 from qqbot.framework.recall import MessageRecallService
 from qqbot.framework.reply_manager import ReplyManager
 from qqbot.framework.rich_media import RichMediaService
+from qqbot.framework.scheduler import TimerRegistry
 from qqbot.framework.sender import MessageSender
 from qqbot.logging import get_logger
 from qqbot.plugin.manager import PluginManager
@@ -68,6 +69,7 @@ class QQBotApp:
         menu_panel: MenuPanelService | None = None,
         recall: MessageRecallService | None = None,
         interaction: InteractionService | None = None,
+        timers: TimerRegistry | None = None,
         blacklist: Any = None,
     ) -> None:
         self.settings = settings
@@ -83,6 +85,8 @@ class QQBotApp:
         self.recall = recall
         self.interaction = interaction
         self.blacklist = blacklist
+        # 插件定时任务注册表：插件经 framework.timers 注册，manager 禁用/卸载时兜底摘除
+        self.timers = timers
         # 反注框架门面：dispatcher 构造 PluginContext 时使用，插件经 ctx.framework 触达能力
         self.dispatcher.framework = self
         if self.plugin_manager is not None:

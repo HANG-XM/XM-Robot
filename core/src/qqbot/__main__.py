@@ -17,6 +17,7 @@ from qqbot.framework.menu_panel import MenuPanelService
 from qqbot.framework.recall import MessageRecallService
 from qqbot.framework.reply_manager import ReplyManager
 from qqbot.framework.rich_media import RichMediaService
+from qqbot.framework.scheduler import TimerRegistry
 from qqbot.framework.sender import MessageSender
 from qqbot.logging import get_logger, setup_logging
 from qqbot.plugin.manager import PluginManager
@@ -45,6 +46,7 @@ def main() -> None:
     recall = MessageRecallService(api=None)
     interaction = InteractionService(api=None)
     plugin_manager = PluginManager(plugins_dir=settings.plugins_dir)
+    timers = TimerRegistry()
     blacklist = Blacklist(storage_db)
     dispatcher = Dispatcher(
         bus=bus,
@@ -68,6 +70,7 @@ def main() -> None:
             menu_panel=menu_panel,
             recall=recall,
             interaction=interaction,
+            timers=timers,
             blacklist=blacklist,
         )
         asyncio.run(app.run())
