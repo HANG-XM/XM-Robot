@@ -222,6 +222,37 @@ def test_reply_card_local_validation_happens_before_send(probe_db):
     assert http.calls == []
 
 
+# ---------- 卡片 + 内嵌键盘 ----------
+
+def test_reply_card_with_keyboard_reaches_request_body(probe_db):
+    """msg_type=8 走手拼 body，keyboard 必须**显式**塞进去。
+
+    这条钉的是「实现了但没接通」：`_post()` 收了 keyboard，若 `_post_card()` 不往
+    body 里写，调用方传来的按钮会被静默丢掉 —— 平台照常收下卡片、只是没有按钮。
+    """
+    from qqbot.framework.keyboard import build_keyboard
+
+    sender, http, _ = _sender()
+    kb = build_keyboard([[{"label": "查看", "data": "/查看"}]])
+    asyncio.run(
+        sender.reply_card(_group_event(), TITLE, DESC, URL, PIC, keyboard=kb)
+    )
+
+    body = http.calls[0][1]["json"]
+    assert body["msg_type"] == 8
+    assert body["keyboard"] == kb
+    button = body["keyboard"]["content"]["rows"][0]["buttons"][0]
+    assert button["render_data"]["label"] == "查看"
+    assert button["action"]["data"] == "/查看"
+
+
+def test_reply_card_without_keyboard_omits_field(probe_db):
+    """不传就不出现 keyboard 键：塞 `null` 只会多一个平台要校验的字段。"""
+    sender, http, _ = _sender()
+    asyncio.run(sender.reply_card(_group_event(), TITLE, DESC, URL, PIC))
+    assert "keyboard" not in http.calls[0][1]["json"]
+
+
 # ---------- 落库 ----------
 
 def test_reply_card_records_readable_text(probe_db):

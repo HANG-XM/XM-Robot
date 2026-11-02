@@ -33,7 +33,7 @@ from qqbot.framework.events import (
 )
 from qqbot.framework.keyboard import build_keyboard
 from qqbot.framework.card import build_card
-from qqbot.framework.text_tags import AT_EVERYONE, at_user
+from qqbot.framework.text_tags import AT_EVERYONE, at_user, cmd_input
 from qqbot.plugin.decorators import on_command, on_event
 from qqbot.framework.errors import (
     ActivePermissionError,
@@ -82,6 +82,7 @@ __all__ = [
     "build_card",
     "at_user",
     "AT_EVERYONE",
+    "cmd_input",
     "QQBotFrameworkError",
     "ReplyExhaustedError",
     "ActivePermissionError",

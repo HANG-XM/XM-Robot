@@ -107,10 +107,21 @@ class PluginContext:
         self._require_reply_credential()
         return await self.framework.sender.reply(self.event, text)
 
-    async def reply_markdown(self, md: str, keyboard: dict | None = None) -> Any:
-        """Markdown 被动回复（msg_type=2）。keyboard 为内嵌键盘载荷，见 `reply_buttons`。"""
+    async def reply_markdown(
+        self,
+        md: str,
+        keyboard: dict | None = None,
+        force_verify: bool = False,
+    ) -> Any:
+        """Markdown 被动回复（msg_type=2）。keyboard 为内嵌键盘载荷，见 `reply_buttons`。
+
+        force_verify=True：正文图片转存失败时报错并**放弃发送**（默认平台会吞掉、发一条
+        图裂消息）。引用 `qqbot-media://` 素材或外部图床、图挂了必须知道时才开。
+        """
         self._require_reply_credential()
-        return await self.framework.sender.reply_markdown(self.event, md, keyboard=keyboard)
+        return await self.framework.sender.reply_markdown(
+            self.event, md, keyboard=keyboard, force_verify=force_verify
+        )
 
     async def reply_buttons(
         self,
@@ -147,12 +158,20 @@ class PluginContext:
         return await self.framework.rich_media.upload_and_send(self, file_path, file_type)
 
     async def reply_card(
-        self, title: str, description: str, url: str, pic_url: str
+        self,
+        title: str,
+        description: str,
+        url: str,
+        pic_url: str,
+        keyboard: dict | None = None,
     ) -> Any:
         """图文卡片被动回复（msg_type=8，群聊单聊都支持，官方 20261028）。
 
-        卡片固定四字段、无按钮无自定义样式，适合「公告 / 攻略链接 / 活动推送」。
-        更丰富的内容（图 + 按钮 + 自定义排版）用 `reply_markdown()`。
+        卡片固定四字段（标题/描述/链接/封面），可再附一组按钮（`build_keyboard()`）。
+        想要图文混排 + 按钮，用 `reply_markdown()`；卡片适合「公告 / 攻略链接 / 活动推送」。
+
+        keyboard: **真机未验证**卡片会不会渲染按钮（官方 schema 允许，文档没写）。
+        发出去没按钮就改用 `reply_markdown(md, keyboard=...)`。
 
         Args:
             title: 1–50 字符。
@@ -165,7 +184,7 @@ class PluginContext:
         """
         self._require_reply_credential()
         return await self.framework.sender.reply_card(
-            self.event, title, description, url, pic_url
+            self.event, title, description, url, pic_url, keyboard=keyboard
         )
 
     async def typing(self, input_second: int = 10) -> Any:

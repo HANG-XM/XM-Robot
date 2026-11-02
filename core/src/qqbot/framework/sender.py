@@ -73,12 +73,29 @@ class MessageSender:
         )
 
     async def reply_markdown(
-        self, event: MessageEvent, md: str, keyboard: dict | None = None
+        self,
+        event: MessageEvent,
+        md: str,
+        keyboard: dict | None = None,
+        force_verify: bool = False,
     ) -> Any:
-        """Markdown 被动回复（msg_type=2，content 必须为空）。可附带内嵌键盘。"""
+        """Markdown 被动回复（msg_type=2，content 必须为空）。可附带内嵌键盘。
+
+        force_verify=True 时打开官方 `force_verify_image_resource`：正文里的图片
+        **转存失败会直接报错、消息不再发出**；默认（False）平台会吞掉失败，照常发出
+        一条图裂的消息，且不给任何错误（官方 20260810 新增的可选参数）。
+
+        什么时候该开：正文引用的是 `qqbot-media://` 素材（90 天滑动过期）或外部图床，
+        图片挂掉就必须知道。代价是**这条消息彻底发不出去** —— 宁可报错也不要
+        用户收到一条图裂公告时才值得开。
+        """
         msg_seq = self._next_seq(event)
+        markdown: dict[str, Any] = {"content": md}
+        if force_verify:
+            # 只在开启时传：官方默认 false，显式传 False 与不传等价，少一个字段少一处漂移
+            markdown["force_verify_image_resource"] = True
         return await self._post(
-            event, msg_seq, msg_type=2, markdown={"content": md}, keyboard=keyboard
+            event, msg_seq, msg_type=2, markdown=markdown, keyboard=keyboard
         )
 
     async def reply_media(self, event: MessageEvent, file_info: str) -> Any:
@@ -93,16 +110,24 @@ class MessageSender:
         description: str,
         url: str,
         pic_url: str,
+        keyboard: dict | None = None,
     ) -> Any:
         """图文卡片被动回复（msg_type=8）。四字段全部必填，校验见 `build_card()`。
 
         官方 20261028 新增，群聊与单聊都支持。**注意**：`url` / `pic_url` 必须是
         公网可访问的 https 链接，本地图片请先上传（素材管理的 `qqbot-media://` 能否
         用于 `pic_url` 官方未写明，本地先按「必须 https」拦）。
+
+        keyboard: 内嵌键盘载荷，用 `build_keyboard()` 构造。发送接口的 schema 里
+        `card` 与 `keyboard` 是**同一层的并列字段**，因此可以一起发 —— 但官方文档
+        没有写「图文卡片会不会渲染按钮」，**真机未验证**；发出去没按钮时，改用
+        `reply_markdown(md, keyboard=...)`（那条路径的按钮已验证可用）。
         """
         card = build_card(title, description, url, pic_url)
         msg_seq = self._next_seq(event)
-        return await self._post(event, msg_seq, msg_type=8, card=card)
+        return await self._post(
+            event, msg_seq, msg_type=8, card=card, keyboard=keyboard
+        )
 
     def _next_seq(self, event: Any) -> int:
         """取下一个 msg_seq；None 表示超限或过期，直接抛 ReplyExhaustedError，不再重试。"""
@@ -136,7 +161,7 @@ class MessageSender:
 
         if card is not None:
             # msg_type=8：botpy 无 card 形参，走 Route 旁路（见模块 docstring）
-            result = await self._post_card(event, card, msg_id, event_id, msg_seq)
+            result = await self._post_card(event, card, msg_id, event_id, msg_seq, keyboard)
         else:
             try:
                 if event_scene(event) == "c2c":
@@ -187,14 +212,21 @@ class MessageSender:
         msg_id: str | None,
         event_id: str | None,
         msg_seq: int,
+        keyboard: dict | None = None,
     ) -> Any:
         """msg_type=8 的发送出口：手拼 body 走 Route 旁路。
 
         botpy 的 `_http.request` 在超时/连接重置时会**静默返回 None**（源码里
         `except asyncio.TimeoutError: return`），所以这里把 None 显式判成失败 ——
         否则调用方会以为发出去了、库里还会多一条没送达的记录。
+
+        keyboard 必须**在这里**塞进 body：msg_type=8 的请求完全绕开了 SDK 的
+        `post_group_message`，`_post()` 拿到的 keyboard 不会自动出现在请求体里，
+        漏这一行就是「调用方传了按钮、平台收到的是没有按钮的卡片」，且无任何报错。
         """
         body: dict[str, Any] = {"msg_type": 8, "card": card}
+        if keyboard:
+            body["keyboard"] = keyboard
         if msg_id:
             body["msg_id"] = msg_id
             body["msg_seq"] = msg_seq
