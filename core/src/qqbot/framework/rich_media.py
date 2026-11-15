@@ -1,10 +1,14 @@
 """富媒体服务：上传文件获取 file_info，再以 msg_type=7 被动回复发送。
 
-流程：上传（post_*_file）-> file_info -> 发送（msg_type=7，经 sender 携带
-msg_id + msg_seq）。单聊/群聊上传接口不互通，按事件场景选择端点。
+流程：上传 -> file_info -> 发送（msg_type=7，经 sender 携带 msg_id + msg_seq）。
 
-注意：botpy 的整文件上传接口（post_*_file）以 URL 拉取模式工作，平台仅接受
-可公网访问的 http(s) 资源地址；本地文件直传需走分片上传通道（本阶段 TODO）。
+上传有两条通道，按上传源分流：
+- **公网 http(s) URL** → 整文件上传（post_*_file 的 url 参数，平台自己拉取）；
+- **本地文件** → 分片上传（upload_prepare -> 分片 PUT -> part_finish -> 合并），
+  因为整文件上传只吃 URL，本地文件根本没有直传通道。
+
+单聊/群聊上传接口**互不通用**（端点、预上传、分片确认都要同场景），所以每个
+入口都要求调用方先给出 scene。
 
 素材管理（官方变更记录 20261021）：图片直传四步流 —— prepare 申请 ->
 COS 预签名 PUT 直传 -> complete 换取 image_id 引用。botpy-v2 1.0.2 尚无
@@ -12,6 +16,7 @@ COS 预签名 PUT 直传 -> complete 换取 image_id 引用。botpy-v2 1.0.2 尚
 它负责）；唯一例外是 COS PUT 直传，用 httpx 完成（预签名 URL 自带鉴权）。
 """
 
+import asyncio
 import hashlib
 from pathlib import Path
 from typing import Any
@@ -24,11 +29,65 @@ from qqbot.logging import get_logger
 
 log = get_logger("rich_media")
 
-# 整文件上传大小上限（10MB），超出走分片（TODO）
-MAX_WHOLE_FILE_SIZE = 10 * 1024 * 1024
+# 富媒体硬限制（官方 file_type 表：图片/语音软限 20MB、视频 30MB，硬限一律 200MB；
+# 超软限平台会**静默降级成文件卡片**，所以只在硬限这里拦，降级行为不代管）
+MEDIA_MAX_SIZE = 200 * 1024 * 1024
+
+# 分片上传：md5_10m 取样长度是官方固定值（文件前 10002432 字节）
+MD5_10M_BYTES = 10002432
+# prepare 未下发 block_size 时的兜底分片大小（官方默认 5MB）
+CHUNK_FALLBACK = 5 * 1024 * 1024
+# 单分片 PUT 超时与重试：官方建议上传接口超时 ≥ 5 秒；单片失败重试不放大到整文件
+CHUNK_PUT_TIMEOUT = 60.0
+CHUNK_RETRIES = 3
+CHUNK_RETRY_DELAY = 1.0
 
 # file_type 取值：1 图片 2 视频 3 语音 4 文件
 FILE_TYPES = {1: "图片", 2: "视频", 3: "语音", 4: "文件"}
+
+# file_type=1 的合法图片扩展名（平台只认这些，其它格式报 850019 不支持的文件格式）
+IMAGE_EXTS = {"png", "jpg", "jpeg", "gif", "webp", "bmp"}
+
+
+def _digests(path: Path) -> tuple[str, str, str]:
+    """一次遍历算出 (整文件 md5, 整文件 sha1, 前 10002432 字节 md5)。
+
+    不能整读进内存：图片可能几十 MB。md5_10m 在文件不足 10002432 字节时
+    等于整文件 md5 —— 官方就是这么定义的，不需要特判。
+    """
+    full_md5 = hashlib.md5()
+    full_sha1 = hashlib.sha1()
+    head_md5 = hashlib.md5()
+    head_left = MD5_10M_BYTES
+    with path.open("rb") as fh:
+        while True:
+            chunk = fh.read(1024 * 1024)
+            if not chunk:
+                break
+            full_md5.update(chunk)
+            full_sha1.update(chunk)
+            if head_left > 0:
+                take = chunk[:head_left]
+                head_md5.update(take)
+                head_left -= len(take)
+    return full_md5.hexdigest(), full_sha1.hexdigest(), head_md5.hexdigest()
+
+
+def content_type_for(name: str, file_type: int) -> str:
+    """按 file_type 与扩展名给出 media 记录里的 content_type。
+
+    file_type=1 时扩展名必须在平台白名单内 —— 本地先拦，省一次必然失败的
+    上传（平台报 850019，措辞是「不支持的文件格式」，用户看不出是扩展名问题）。
+    """
+    ext = Path(name).suffix.lower().lstrip(".")
+    if file_type == 1:
+        if ext not in IMAGE_EXTS:
+            raise QQBotFrameworkError(
+                f"图片类型只支持 {'/'.join(sorted(IMAGE_EXTS))}，当前为 .{ext or '（无扩展名）'}；"
+                f"其它格式请按「文件」发送"
+            )
+        return "image/jpeg" if ext in ("jpg", "jpeg") else f"image/{ext}"
+    return "application/octet-stream"
 
 # ---------- 素材管理 ----------
 
@@ -74,52 +133,192 @@ class RichMediaService:
         """上传并以 msg_type=7 被动回复发送。
 
         ctx 为 PluginContext（取事件场景与发送通道）。
+        `file_path` 既可以是公网 http(s) URL，也可以是**本地路径**（走分片上传）。
         """
-        if self.api is None:
-            raise RuntimeError("BotAPI 尚未注入，无法上传富媒体")
-        if file_type not in FILE_TYPES:
-            raise QQBotFrameworkError(f"未知 file_type：{file_type}（应为 1-4）")
-
-        url = self._resolve_url(file_path)
         event = ctx.event
+        scene = "c2c" if event.message_scene == "c2c" else "group"
+        target = event.user_openid if scene == "c2c" else event.group_openid
 
-        if event.message_scene == "c2c":
-            media = await self.api.post_c2c_file(
-                openid=event.user_openid, file_type=file_type, url=url,
-            )
-        else:
-            media = await self.api.post_group_file(
-                group_openid=event.group_openid, file_type=file_type, url=url,
-            )
-
-        file_info = media.get("file_info") if isinstance(media, dict) else None
-        if not file_info:
-            raise QQBotFrameworkError(f"富媒体上传未返回 file_info：{media!r}")
-        log.info("富媒体上传完成：type={}({}) ttl={}", file_type, FILE_TYPES[file_type], media.get("ttl"))
+        info = await self.upload_media(scene, target, file_path, file_type)
+        log.info(
+            "富媒体上传完成：type={}({}) ttl={} file_info={}",
+            file_type, FILE_TYPES[file_type], info.get("ttl"),
+            str(info["file_info"])[:12] + "…",
+        )
 
         # 被动回复通道发送（自动携带 msg_id + msg_seq）
-        return await ctx.framework.sender.reply_media(event, file_info)
+        return await ctx.framework.sender.reply_media(event, info["file_info"])
 
-    def _resolve_url(self, file_path: str) -> str:
-        """解析上传源：http(s) URL 直接使用；本地小文件本阶段不支持直传。"""
+    async def upload_media(
+        self,
+        scene: str,
+        target_id: str,
+        file_path: str,
+        file_type: int = 1,
+    ) -> dict:
+        """统一上传入口：公网 URL 走整文件上传，本地文件走分片上传。
+
+        返回 `{file_info, filename, size, content_type, ttl}`。
+        **scene 决定端点**：单聊与群聊的上传接口互不通用，跨场景用会失败，
+        所以调用方必须先确定 scene（主动消息页面由用户选的「单聊/群聊」决定）。
+        """
+        self._require_api()
+        if file_type not in FILE_TYPES:
+            raise QQBotFrameworkError(f"未知 file_type：{file_type}（应为 1-4）")
+        if scene not in ("c2c", "group"):
+            raise QQBotFrameworkError(f"未知 scene：{scene}（应为 c2c / group）")
+
         value = str(file_path)
         if value.startswith(("http://", "https://")):
-            return value
+            # URL 拉取模式：文件名只能从 URL 末段猜，大小由平台判定，本地拿不到
+            name = value.split("?")[0].rstrip("/").rsplit("/", 1)[-1] or "未命名文件"
+            media = await self._post_file(scene, target_id, file_type, url=value)
+            return {
+                "file_info": self._file_info_of(media),
+                "filename": name,
+                "size": None,
+                "content_type": content_type_for(name, file_type),
+                "ttl": media.get("ttl") if isinstance(media, dict) else None,
+            }
 
         path = Path(value)
         if not path.is_file():
             raise QQBotFrameworkError(f"文件不存在：{value}")
+        return await self._upload_local_chunked(scene, target_id, path, file_type)
+
+    async def _upload_local_chunked(
+        self, scene: str, target_id: str, path: Path, file_type: int
+    ) -> dict:
+        """本地文件分片上传：prepare -> 逐片 PUT + part_finish -> 合并拿 file_info。
+
+        平台整文件上传只吃公网 URL，本地文件没有直传通道，所以必须走这条路。
+        分片大小与并发数由 prepare 下发，这里串行上传（concurrency 默认为 1）。
+        """
+        name = path.name
         size = path.stat().st_size
-        if size > MAX_WHOLE_FILE_SIZE:
-            # TODO: 分片上传（upload_prepare -> 分片 PUT -> upload_part_finish -> post_*_file）
+        if size <= 0:
+            raise QQBotFrameworkError(f"文件为空，无法发送：{path}")
+        if size > MEDIA_MAX_SIZE:
             raise QQBotFrameworkError(
-                f"文件超过 10MB（{size} 字节），分片上传尚未实现（TODO）：{value}"
+                f"文件超过平台硬限制 200MB（{size} 字节）：{path}"
             )
-        # 平台整文件上传为 URL 拉取模式，无本地二进制通道
-        raise QQBotFrameworkError(
-            "平台整文件上传仅接受可公网访问的 http(s) URL；"
-            "本地文件直传待分片上传阶段实现（TODO）：" + value
+        ctype = content_type_for(name, file_type)
+        md5, sha1, md5_10m = _digests(path)
+
+        try:
+            if scene == "c2c":
+                prep = await self.api.post_c2c_upload_prepare(
+                    openid=target_id, file_type=file_type, file_size=str(size),
+                    file_name=name, md5=md5, sha1=sha1, md5_10m=md5_10m,
+                )
+            else:
+                prep = await self.api.post_group_upload_prepare(
+                    group_openid=target_id, file_type=file_type, file_size=str(size),
+                    file_name=name, md5=md5, sha1=sha1, md5_10m=md5_10m,
+                )
+        except RuntimeError as e:
+            raise QQBotFrameworkError(f"预上传失败(平台 {err_code(e)})：{name}") from e
+
+        if not isinstance(prep, dict) or not prep.get("upload_id"):
+            raise QQBotFrameworkError(f"预上传未返回 upload_id：{prep!r}")
+        upload_id = prep["upload_id"]
+        parts = prep.get("parts") or []
+        if not parts:
+            raise QQBotFrameworkError(f"预上传未返回分片列表：{prep!r}")
+        fallback = int(prep.get("block_size") or CHUNK_FALLBACK)
+
+        with path.open("rb") as fh:
+            for part in parts:
+                index = int(part.get("index", 0))
+                want = int(part.get("block_size") or fallback)
+                data = fh.read(want)
+                if not data:
+                    raise QQBotFrameworkError(
+                        f"分片读取越界：index={index} 期望 {want} 字节，实际 0（文件被改动？）"
+                    )
+                await self._put_chunk(part.get("presigned_url") or "", data)
+                part_md5 = hashlib.md5(data).hexdigest()
+                try:
+                    if scene == "c2c":
+                        await self.api.post_c2c_upload_part_finish(
+                            openid=target_id, upload_id=upload_id, part_index=index,
+                            block_size=str(len(data)), md5=part_md5,
+                        )
+                    else:
+                        await self.api.post_group_upload_part_finish(
+                            group_openid=target_id, upload_id=upload_id, part_index=index,
+                            block_size=str(len(data)), md5=part_md5,
+                        )
+                except RuntimeError as e:
+                    raise QQBotFrameworkError(
+                        f"分片确认失败(平台 {err_code(e)})：index={index} {name}"
+                    ) from e
+
+        media = await self._post_file(scene, target_id, file_type, upload_id=upload_id)
+        log.info(
+            "分片上传完成：{} scene={} type={} size={} parts={}",
+            name, scene, FILE_TYPES[file_type], size, len(parts),
         )
+        return {
+            "file_info": self._file_info_of(media),
+            "filename": name,
+            "size": size,
+            "content_type": ctype,
+            "ttl": media.get("ttl") if isinstance(media, dict) else None,
+        }
+
+    async def _post_file(
+        self,
+        scene: str,
+        target_id: str,
+        file_type: int,
+        *,
+        url: str | None = None,
+        upload_id: str | None = None,
+    ) -> dict:
+        """整文件上传 / 分片合并：两处共用，只差 url 与 upload_id 二选一。"""
+        try:
+            if scene == "c2c":
+                return await self.api.post_c2c_file(
+                    openid=target_id, file_type=file_type, url=url, upload_id=upload_id,
+                )
+            return await self.api.post_group_file(
+                group_openid=target_id, file_type=file_type, url=url, upload_id=upload_id,
+            )
+        except RuntimeError as e:
+            raise QQBotFrameworkError(f"富媒体上传失败(平台 {err_code(e)})") from e
+
+    @staticmethod
+    def _file_info_of(media: Any) -> str:
+        file_info = media.get("file_info") if isinstance(media, dict) else None
+        if not file_info:
+            raise QQBotFrameworkError(f"富媒体上传未返回 file_info：{media!r}")
+        return file_info
+
+    async def _put_chunk(self, presigned_url: str, data: bytes) -> None:
+        """分片 PUT（不走 botpy，预签名 URL 自带鉴权）。
+
+        失败重试 CHUNK_RETRIES 次：单片网络抖动不该让整个文件重传。
+        """
+        if not presigned_url:
+            raise QQBotFrameworkError("预上传未返回该分片的 presigned_url")
+        timeout = httpx.Timeout(CHUNK_PUT_TIMEOUT, connect=10.0)
+        last: Exception | None = None
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            for attempt in range(CHUNK_RETRIES):
+                try:
+                    resp = await client.put(
+                        presigned_url, content=data,
+                        headers={"Content-Type": "application/octet-stream"},
+                    )
+                    if resp.status_code < 300:
+                        return
+                    last = QQBotFrameworkError(f"分片 PUT 失败：HTTP {resp.status_code}")
+                except httpx.HTTPError as e:  # 连接中断/超时
+                    last = e
+                if attempt < CHUNK_RETRIES - 1:
+                    await asyncio.sleep(CHUNK_RETRY_DELAY)
+        raise QQBotFrameworkError(f"分片上传失败（重试 {CHUNK_RETRIES} 次）：{last!r}")
 
     # ---------- 素材管理（图片直传，官方变更记录 20261021）----------
 

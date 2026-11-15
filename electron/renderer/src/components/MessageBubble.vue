@@ -77,7 +77,7 @@ function onContextMenu(e) {
       <div v-if="images.length" class="media-grid">
         <template v-for="(m, i) in images" :key="`img-${i}`">
           <a
-            v-if="!broken.has(i) && m.url"
+            v-if="m.url && !broken.has(i)"
             :href="m.url"
             target="_blank"
             rel="noreferrer"
@@ -86,6 +86,9 @@ function onContextMenu(e) {
           >
             <img :src="m.url" class="thumb" loading="lazy" @error="onImgError(i)" />
           </a>
+          <!-- 没有 url：主动消息发出的图（平台只给 file_info，不是可访问地址），
+               不是加载失败 —— 两者文案必须分开，否则用户会以为图挂了 -->
+          <div v-else-if="!m.url" class="thumb-broken" :title="m.filename || ''">已发送 · 无预览</div>
           <div v-else class="thumb-broken">图片加载失败</div>
         </template>
       </div>

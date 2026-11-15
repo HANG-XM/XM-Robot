@@ -4,10 +4,12 @@
 - plugin_manager: PluginManager | None
 - active_service: ActiveMessageService | None
 - dispatcher: Dispatcher | None
+- rich_media: RichMediaService | None（主动消息发图/文件要先上传换 file_info）
 """
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -18,9 +20,11 @@ from qqbot.api import auth
 from qqbot.framework.errors import (
     ActivePermissionError,
     ActiveQuotaExceededError,
+    QQBotFrameworkError,
     WakeupIntervalError,
 )
 from qqbot.framework.normalizer import EVENT_C2C, EVENT_GROUP_AT, MessageEvent
+from qqbot.framework.rich_media import FILE_TYPES, IMAGE_EXTS
 from qqbot.storage import db as storage_db
 from qqbot.storage.kv import KVStore
 
@@ -41,6 +45,13 @@ def _active_service(request: Request):
     if svc is None:
         raise HTTPException(status_code=503, detail="主动消息服务未初始化")
     return svc
+
+
+def _rich_media(request: Request):
+    rm = getattr(request.app.state, "rich_media", None)
+    if rm is None:
+        raise HTTPException(status_code=503, detail="富媒体服务未初始化")
+    return rm
 
 
 def _dispatcher(request: Request):
@@ -114,18 +125,70 @@ async def put_plugin_config(name: str, body: dict[str, Any], request: Request) -
 
 class ActiveSendBody(BaseModel):
     target_id: str
-    content: str
+    content: str = ""
     is_group: bool = False
+    # 二选一：纯文本给 content；发图/文件给 file_path（本地绝对路径，由 Electron
+    # 的文件选择框提供）。两个都给时按「图片 + 说明文字」一起发。
+    file_path: str | None = None
+    file_type: int | None = None
+
+
+def _guess_file_type(file_path: str) -> int:
+    """按扩展名猜 file_type：认识的图片扩展名给 1，其余一律当文件（4）。
+
+    **不认识的扩展名判 4 而不是报错** —— 用户选了个 .tiff 时，能当文件发出去
+    比「不支持该格式」有用得多；只有他显式指定 file_type=1 才拦。
+    """
+    ext = Path(file_path).suffix.lower().lstrip(".")
+    return 1 if ext in IMAGE_EXTS else 4
 
 
 @router.post("/api/active/send")
 async def active_send(body: ActiveSendBody, request: Request) -> dict:
     svc = _active_service(request)
+    text = (body.content or "").strip()
+    if not text and not body.file_path:
+        raise HTTPException(status_code=400, detail="请填写内容或选择要发送的图片/文件")
+
+    media: dict | None = None
+    media_meta: dict | None = None
+    msg_type = 0
+    if body.file_path:
+        file_type = body.file_type if body.file_type is not None else _guess_file_type(body.file_path)
+        if file_type not in FILE_TYPES:
+            raise HTTPException(
+                status_code=400,
+                detail=f"file_type 只能是 {sorted(FILE_TYPES)}（1 图片 / 4 文件）",
+            )
+        # 上传走 scene 对应的端点：单聊与群聊的上传接口互不通用，拿错必失败
+        try:
+            info = await _rich_media(request).upload_media(
+                "group" if body.is_group else "c2c",
+                body.target_id,
+                body.file_path,
+                file_type,
+            )
+        except QQBotFrameworkError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
+        media = {"file_info": info["file_info"]}
+        media_meta = {
+            "content_type": info["content_type"],
+            "filename": info["filename"],
+            "size": info["size"],
+        }
+        msg_type = 7
+
     try:
         if body.is_group:
-            result = await svc.send_group(body.target_id, body.content)
+            result = await svc.send_group(
+                body.target_id, body.content, msg_type=msg_type,
+                media=media, media_meta=media_meta,
+            )
         else:
-            result = await svc.send_c2c(body.target_id, body.content)
+            result = await svc.send_c2c(
+                body.target_id, body.content, msg_type=msg_type,
+                media=media, media_meta=media_meta,
+            )
     except ActiveQuotaExceededError as e:
         raise HTTPException(status_code=429, detail=str(e)) from e
     except ActivePermissionError as e:

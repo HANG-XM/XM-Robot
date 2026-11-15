@@ -88,6 +88,7 @@ def create_app(
     bot_status_provider=None,
     config_load_failed: bool = False,
     blacklist=None,
+    rich_media=None,
 ) -> FastAPI:
     """创建 FastAPI 应用：全量 Bearer Token 鉴权 + 本地 CORS + WebSocket 推送。
 
@@ -126,6 +127,8 @@ def create_app(
     app.state.bot_status_provider = bot_status_provider
     app.state.config_load_failed = config_load_failed
     app.state.blacklist = blacklist
+    # 主动消息发图/文件：路由要先上传换 file_info 再发包，所以这里也得有实例
+    app.state.rich_media = rich_media
 
     # 消息量统计（仪表盘数据源）
     stats = routes_status.StatsRecorder()

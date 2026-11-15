@@ -41,4 +41,6 @@ contextBridge.exposeInMainWorld("qqbot", {
   importConfig: () => ipcRenderer.invoke("import-config"),
   /** 在资源管理器中打开 userData 目录 */
   openUserData: () => ipcRenderer.invoke("open-userdata"),
+  /** 选择要发送的图片/文件：返回 { ok, path, name, size } 或 { ok:false, cancelled:true } */
+  pickMediaFile: () => ipcRenderer.invoke("pick-media-file"),
 });

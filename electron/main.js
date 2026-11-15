@@ -523,6 +523,33 @@ ipcMain.handle("import-config", async () => {
   }
 });
 
+/**
+ * 选择要随主动消息发送的本地图片/文件。
+ *
+ * 返回**绝对路径**而不是文件内容：核心是本机进程，自己读文件走分片上传，
+ * 经渲染进程转一道 base64 只会把大文件撑爆内存。
+ */
+ipcMain.handle("pick-media-file", async () => {
+  const win = BrowserWindow.getFocusedWindow() || mainWindow;
+  const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+    title: "选择要发送的图片或文件",
+    properties: ["openFile"],
+    filters: [
+      { name: "图片", extensions: ["png", "jpg", "jpeg", "gif", "webp", "bmp"] },
+      { name: "所有文件", extensions: ["*"] },
+    ],
+  });
+  if (canceled || filePaths.length === 0) return { ok: false, cancelled: true };
+  const filePath = filePaths[0];
+  let size = 0;
+  try {
+    size = fs.statSync(filePath).size;
+  } catch (err) {
+    return { ok: false, error: String(err) };
+  }
+  return { ok: true, path: filePath, name: path.basename(filePath), size };
+});
+
 /** 打开 userData 目录（配置、日志、数据所在目录）。 */
 ipcMain.handle("open-userdata", async () => {
   const result = await shell.openPath(app.getPath("userData"));

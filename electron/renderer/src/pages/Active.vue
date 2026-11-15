@@ -12,6 +12,12 @@ const targetId = ref("");
 const content = ref("");
 const sending = ref(false);
 
+// 附件：只存本地绝对路径，文件内容不进渲染进程（大文件会把内存撑爆）。
+// 核心是本机进程，自己读文件走分片上传。
+const attachment = ref(null); // { path, name, size }
+// 纯浏览器调试时没有 preload，按钮要置灰而不是点了没反应
+const canPick = typeof window !== "undefined" && !!window.qqbot?.pickMediaFile;
+
 const wakeupOpenid = ref("");
 const wakeupContent = ref("");
 const waking = ref(false);
@@ -24,19 +30,52 @@ async function refreshQuota() {
   totalUsed.value = quota.value.items.reduce((sum, i) => sum + i.count, 0);
 }
 
+function formatSize(n) {
+  if (!n || n < 0) return "";
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
+
+async function pickFile() {
+  if (!canPick) {
+    message.warning("当前环境不支持文件选择，请在桌面客户端中使用");
+    return;
+  }
+  const res = await window.qqbot.pickMediaFile();
+  if (!res || res.cancelled) return;
+  if (!res.ok) {
+    message.error(`选择文件失败：${res.error || "未知错误"}`);
+    return;
+  }
+  attachment.value = { path: res.path, name: res.name, size: res.size };
+}
+
+function clearAttachment() {
+  attachment.value = null;
+}
+
 async function send() {
-  if (!targetId.value || !content.value) {
-    message.warning("请填写目标 ID 与内容");
+  if (!targetId.value) {
+    message.warning("请填写目标 ID");
+    return;
+  }
+  if (!content.value && !attachment.value) {
+    message.warning("请填写内容或选择要发送的图片/文件");
     return;
   }
   sending.value = true;
   try {
-    await post("/api/active/send", {
+    const body = {
       target_id: targetId.value,
       content: content.value,
       is_group: isGroup.value,
-    });
-    message.success("发送成功");
+    };
+    // 有附件时由核心先上传换 file_info，再以 msg_type=7 发送（正文可空）
+    if (attachment.value) body.file_path = attachment.value.path;
+    await post("/api/active/send", body);
+    message.success(attachment.value ? "已发送（含附件）" : "发送成功");
+    attachment.value = null;
     await refreshQuota();
   } catch (e) {
     message.error(`发送失败：${e.response?.data?.detail || e.message}`);
@@ -83,6 +122,19 @@ onMounted(refreshQuota);
           <n-input v-model:value="targetId" />
         </n-form-item>
         <n-form-item label="内容"><n-input v-model:value="content" type="textarea" :rows="3" /></n-form-item>
+        <n-form-item label="图片/文件">
+          <div class="attach">
+            <n-button size="small" :disabled="!canPick" @click="pickFile">
+              {{ attachment ? "重新选择" : "选择图片/文件" }}
+            </n-button>
+            <template v-if="attachment">
+              <span class="attach-name" :title="attachment.path">{{ attachment.name }}</span>
+              <span class="attach-size">{{ formatSize(attachment.size) }}</span>
+              <n-button size="small" text type="error" @click="clearAttachment">移除</n-button>
+            </template>
+            <span v-else class="attach-hint">可选。图片按图片发送，其它按文件发送；发送后正文可为空</span>
+          </div>
+        </n-form-item>
         <n-form-item>
           <n-button type="primary" :loading="sending" @click="send">发送</n-button>
         </n-form-item>
@@ -111,5 +163,22 @@ onMounted(refreshQuota);
 }
 .section-gap {
   margin-top: 16px;
+}
+.attach {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.attach-name {
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.attach-size,
+.attach-hint {
+  color: #999;
+  font-size: 12px;
 }
 </style>

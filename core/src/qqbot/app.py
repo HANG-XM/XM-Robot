@@ -114,6 +114,7 @@ class QQBotApp:
             bot_status_provider=self._get_bot_status,
             config_load_failed=self.settings.config_load_failed,
             blacklist=self.blacklist,
+            rich_media=self.rich_media,
         )
         init_db(self.settings.db_path)
         self.reply_manager.start()
