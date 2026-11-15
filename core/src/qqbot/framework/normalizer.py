@@ -1,5 +1,6 @@
 """消息事件标准化：把 botpy 原始消息对象转换为统一的 MessageEvent。"""
 
+import json
 import time
 from dataclasses import asdict, dataclass
 from datetime import datetime
@@ -50,6 +51,33 @@ def _media_list(message: Any) -> list[dict] | None:
         }
         for a in attachments
     ]
+
+
+def dump_media(media: list[dict] | None) -> str | None:
+    """附件列表 -> messages.media 列的 JSON 文本；无附件返回 None。
+
+    只留非 None 的字段：同一条消息里不同附件给的字段并不齐（图片带
+    width/height，文件不带），全量塞进去只换回来一堆 null。
+    """
+    if not media:
+        return None
+    cleaned = [{k: v for k, v in item.items() if v is not None} for item in media]
+    return json.dumps(cleaned, ensure_ascii=False)
+
+
+def load_media(raw: str | None) -> list[dict] | None:
+    """messages.media 列 JSON 文本 -> 附件列表；读不懂就返回 None，绝不抛。
+
+    库里可能躺着半截 JSON（写库中断）或非数组值。为了一个附件坏掉就让
+    整条消息渲染失败不划算 —— 前端拿到 None 会退回「[媒体消息]」占位。
+    """
+    if not raw:
+        return None
+    try:
+        data = json.loads(raw)
+    except (TypeError, ValueError):
+        return None
+    return data if isinstance(data, list) else None
 
 
 def _author_dict(message: Any, fallback_openid: str) -> dict:

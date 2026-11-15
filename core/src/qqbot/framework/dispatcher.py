@@ -10,7 +10,7 @@ from sqlmodel import select
 from qqbot.command.parser import parse
 from qqbot.framework.bus import EventBus
 from qqbot.framework.events import EVENT_INTERACTION_CREATE
-from qqbot.framework.normalizer import EVENT_GROUP_AT, MessageEvent
+from qqbot.framework.normalizer import EVENT_GROUP_AT, MessageEvent, dump_media
 from qqbot.framework.notify import publish_notify
 from qqbot.framework.reply_manager import ReplyManager
 from qqbot.framework.sender import event_scene, reply_credential
@@ -232,6 +232,9 @@ class Dispatcher:
                     group_openid=event.group_openid,
                     content=event.content,
                     message_type=event.message_type,
+                    # 附件落 JSON：图片/文件类消息的 content 往往是空串，
+                    # 不存附件这一行在消息流里就只剩一个空气泡（见 models.Message.media）
+                    media=dump_media(event.media),
                     direction="in",
                     timestamp=event.timestamp,
                 ))

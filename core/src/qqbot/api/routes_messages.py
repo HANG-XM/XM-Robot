@@ -10,7 +10,7 @@ from sqlalchemy import func
 from sqlmodel import select
 
 from qqbot.api import auth
-from qqbot.framework.normalizer import scene_from_event_type
+from qqbot.framework.normalizer import load_media, scene_from_event_type
 from qqbot.storage import models
 from qqbot.storage.db import get_session
 
@@ -61,7 +61,11 @@ def _ordered(statement, order: str):
 
 
 def _message_item(r: models.Message) -> dict:
-    """单条消息的 API payload（recent / search 共用同一结构）。"""
+    """单条消息的 API payload（recent / search 共用同一结构）。
+
+    `media` 是解析后的附件列表（无附件 / 脏数据都为 None），前端靠它渲染
+    图片缩略图；老库补列后这一批行全是 None，行为与加列前一致。
+    """
     return {
         "msg_id": r.msg_id,
         "event_type": r.event_type,
@@ -69,6 +73,7 @@ def _message_item(r: models.Message) -> dict:
         "group_openid": r.group_openid,
         "content": r.content,
         "message_type": r.message_type,
+        "media": load_media(r.media),
         "direction": r.direction,
         "message_scene": scene_from_event_type(r.event_type, r.group_openid),
         "timestamp": r.timestamp,

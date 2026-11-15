@@ -87,6 +87,11 @@ class Message(SQLModel, table=True):
     group_openid: str | None = None
     content: str = ""
     message_type: int = 0
+    # 附件（图片/文件/语音/视频）的 JSON 数组文本，None = 无附件或老数据。
+    # 平台把附件放在消息对象的 attachments 里、正文 content 往往是空串，
+    # 只存 content 会让这类消息在消息流里变成空气泡（0.3.22 前就是这个状态）。
+    # 结构见 normalizer._media_list：content_type / url / filename / width / height / size。
+    media: str | None = None
     # 消息方向：in = 收到的（dispatcher 写入），out = 发出的（sender 成功出口写入）。
     # 老库经 _ensure_message_columns 补列时 DEFAULT 'in' —— 现存行全部是收到的，语义正好。
     direction: str = Field(default="in")

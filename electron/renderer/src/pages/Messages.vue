@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import {
   NButton,
   NCard,
@@ -38,6 +38,33 @@ function timeCell(timestamp) {
 
 const view = ref("bubble"); // bubble / table
 
+/**
+ * 附件占位文案：图片/文件类消息的 content 往往是空串（平台把附件放在
+ * attachments 里），表格里只显示 content 会是一整片空白。
+ * 气泡视图由 MessageBubble 直接渲染缩略图，这里只是给表格用的摘要。
+ */
+function mediaLabel(row) {
+  const list = Array.isArray(row.media) ? row.media : [];
+  if (!list.length) return "";
+  const isImg = (m) =>
+    String(m.content_type || "").startsWith("image/") || (m.width && m.height);
+  const imgCount = list.filter(isImg).length;
+  const otherCount = list.length - imgCount;
+  const parts = [];
+  if (imgCount) parts.push(`[图片${imgCount > 1 ? ` ×${imgCount}` : ""}]`);
+  if (otherCount) parts.push(`[附件 ×${otherCount}]`);
+  return parts.join(" ");
+}
+
+/** 内容列：正文 + 附件摘要；两者都空才退回媒体占位。 */
+function contentCell(row) {
+  const text = row.content || "";
+  const label = mediaLabel(row);
+  if (text && label) return `${text}  ${label}`;
+  if (text || label) return text || label;
+  return row.message_type === 7 ? "[媒体消息]" : "";
+}
+
 const columns = [
   {
     title: "时间",
@@ -58,7 +85,7 @@ const columns = [
     render: (row) => (row.direction === "out" ? "发出" : "收到"),
   },
   { title: "用户", key: "user_openid", width: 140, ellipsis: true },
-  { title: "内容", key: "content" },
+  { title: "内容", key: "content", render: (row) => contentCell(row) },
 ];
 
 /**
@@ -116,6 +143,8 @@ const historyRows = ref([]);
 const historyTotal = ref(0);
 const historyPage = ref(1);
 const historyLoading = ref(false);
+/** 是否已经查过一次：切 tab 时只在「还没查过」的情况下自动拉，避免每次切换都打接口。 */
+const historyLoaded = ref(false);
 
 const directionOptions = [
   { label: "全部", value: null },
@@ -146,12 +175,21 @@ async function queryHistory(page = 1) {
     historyRows.value = data.items || [];
     historyTotal.value = data.total || 0;
     historyPage.value = data.page || page;
+    historyLoaded.value = true;
   } catch (e) {
     message.error(`查询失败：${e.response?.data?.detail || e.message}`);
   } finally {
     historyLoading.value = false;
   }
 }
+
+// 切到「历史检索」就自动查一次（不带任何条件 = 最新一页）。
+// 不做这一步时，用户切过去看到的是一张空表，会以为检索坏了 —— 0.3.22 修的就是这个。
+watch(mode, (m) => {
+  if (m === "history" && !historyLoaded.value && !historyLoading.value) {
+    queryHistory(1);
+  }
+});
 
 /** 导出当前过滤条件命中的全部消息（不受分页影响）。 */
 async function exportHistory() {
@@ -196,7 +234,7 @@ const historyColumns = [
   },
   { title: "用户", key: "user_openid", width: 150, ellipsis: true },
   { title: "群", key: "group_openid", width: 150, ellipsis: true },
-  { title: "内容", key: "content", ellipsis: true },
+  { title: "内容", key: "content", render: (row) => contentCell(row) },
 ];
 
 const historyPagination = computed(() => ({
@@ -339,7 +377,14 @@ onBeforeUnmount(() => {
         size="small"
         flex-height
         @update:page="onHistoryPage"
-      />
+      >
+        <template #empty>
+          <empty-state
+            text="没有符合条件的消息"
+            sub="换个关键词或放宽时间范围再试；刚启动核心时库可能还是空的"
+          />
+        </template>
+      </n-data-table>
     </template>
 
     <!-- 右键菜单本体：全页只渲染这一份，开/关由共享状态驱动 -->
@@ -369,7 +414,9 @@ onBeforeUnmount(() => {
   background: var(--border);
 }
 
-/* 历史检索：过滤卡固定高，表格占满剩余空间滚动 */
+/* 历史检索：过滤卡固定高，表格占满剩余空间滚动。
+   min-height 是兜底：flex-height 的表格在父级高度算成 0 时会退化成「只有表头」，
+   看起来就是「查了也没内容」。 */
 .filter-card { margin-bottom: 12px; flex: none; }
-.history-table { flex: 1; min-height: 0; }
+.history-table { flex: 1; min-height: 240px; }
 </style>

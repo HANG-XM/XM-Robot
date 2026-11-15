@@ -4,14 +4,18 @@
  * 每组标题右侧标注生效方式，判断标准只有一条：**这一组的值是否写进 config.toml**。
  *   - 写进 config.toml → 需重启核心。load_settings() 只在核心启动时执行一次，
  *     Dispatcher / PluginManager / QQBotClient 拿到的都是启动时的 Settings 对象，
- *     所以每一个落盘字段都是「启动时冻结」的：appid / intents / command_prefix /
+ *     所以每一个落盘字段都是「启动时冻结」的：appid / command_prefix /
  *     no_prefix / superusers / db_path / log_level。
  *   - 不进 config.toml（Electron 本地设置：关闭行为、主题）→ 立即生效。
+ *
+ * 订阅事件（intents）**不在界面里**：关掉它就是 Intents.none()，机器人一条消息都
+ * 收不到，而界面上看起来一切正常 —— 这不是可以交给用户选的开关。0.3.22 起界面
+ * 不再提供，核心读到历史配置里的 false 也会强制纠回 true（见 config.load_settings）。
  */
 import { computed, onMounted, ref } from "vue";
 import {
   NAlert, NButton, NCard, NForm, NFormItem, NInput, NModal, NRadioButton, NRadioGroup, NSelect,
-  NSpace, NSwitch, NTag, NText,
+  NSpace, NTag, NText,
   useDialog, useMessage,
 } from "naive-ui";
 import { del, get, post, put } from "../api/client";
@@ -34,7 +38,6 @@ const loadFailed = ref(false);
 const form = ref({
   appid: "",
   secret: "",
-  intents: true,
   command_prefix: "/",
   no_prefix: { private: true, group_at: true, group_all: false },
   db_path: "data/bot.db",
@@ -60,6 +63,15 @@ const groupMode = computed({
       group_at: mode === "at",
       group_all: mode === "all",
     };
+  },
+});
+
+// ---------- 私聊直发选择条（界面层两选一，落盘仍是 no_prefix.private 布尔） ----------
+// 与下面的「群聊响应方式」同一个形态：无前缀命令在私聊里要不要响应。
+const privateMode = computed({
+  get: () => (form.value.no_prefix.private ? "on" : "off"),
+  set(mode) {
+    form.value.no_prefix = { ...form.value.no_prefix, private: mode === "on" };
   },
 });
 
@@ -145,7 +157,6 @@ onMounted(async () => {
   try {
     const cfg = await get("/api/config");
     form.value.appid = cfg.appid || "";
-    form.value.intents = cfg.intents ?? true;
     form.value.command_prefix = cfg.command_prefix ?? "/";
     form.value.no_prefix = { private: true, group_at: true, group_all: false, ...(cfg.no_prefix || {}) };
     form.value.db_path = cfg.db_path || "data/bot.db";
@@ -179,7 +190,6 @@ async function save() {
   try {
     const body = {
       appid: form.value.appid,
-      intents: form.value.intents,
       command_prefix: form.value.command_prefix,
       no_prefix: { ...form.value.no_prefix },
       superusers: form.value.superusers.filter((s) => String(s || "").trim() !== ""),
@@ -322,7 +332,6 @@ async function importConfig() {
         <n-form-item label="Secret">
           <n-input v-model:value="form.secret" type="password" show-password-on="click" placeholder="留空则不修改" />
         </n-form-item>
-        <n-form-item label="订阅事件"><n-switch v-model:value="form.intents" /></n-form-item>
       </n-form>
     </n-card>
 
@@ -339,7 +348,10 @@ async function importConfig() {
         </n-form-item>
         <template v-if="form.command_prefix === ''">
           <n-form-item label="私聊直发">
-            <n-switch v-model:value="form.no_prefix.private" />
+            <n-radio-group v-model:value="privateMode" name="private-mode">
+              <n-radio-button value="off">关闭</n-radio-button>
+              <n-radio-button value="on">无前缀直发</n-radio-button>
+            </n-radio-group>
           </n-form-item>
           <n-form-item label="群聊响应方式">
             <n-radio-group v-model:value="groupMode" name="group-mode">

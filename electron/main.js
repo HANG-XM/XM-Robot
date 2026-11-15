@@ -176,7 +176,13 @@ function startCore() {
   ensureCoreWorkspace();
   const cmd = isDev ? "python" : CORE_EXE;
   const args = isDev ? ["-m", "qqbot"] : [];
-  const options = { cwd: CORE_CWD };
+  // 版本注入：唯一权威是 package.json（app.getVersion()）。打包后核心读不到自己的
+  // dist-info（PyInstaller 只带第三方库的），关于页会显示 unknown；用环境变量把
+  // 版本传过去，Python 侧不再存第二份版本常量。
+  const options = {
+    cwd: CORE_CWD,
+    env: { ...process.env, QQBOT_APP_VERSION: app.getVersion() },
+  };
 
   setTrayState("warn");
   coreProcess = spawn(cmd, args, options);

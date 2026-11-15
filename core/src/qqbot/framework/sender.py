@@ -294,6 +294,11 @@ class MessageSender:
             "group_openid": getattr(event, "group_openid", None),
             "content": sent_content,
             "message_type": msg_type,
+            # 出站**不记附件**：reply_media 手里只有上传接口返回的 file_info（平台内部
+            # 引用），既不是可展示的 URL 也没有文件名，存下来前端也只能显示占位。
+            # 但这一列必须显式出现 —— 这里的字段集合与表列被测试钉成完全相等，
+            # 少写一个键就会红（那是防止 ORM 静默吞字段的唯一护栏）。
+            "media": None,
             "direction": "out",
             "timestamp": int(time.time()),
         }

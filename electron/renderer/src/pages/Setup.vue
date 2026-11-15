@@ -5,7 +5,7 @@
  */
 import { reactive, ref } from "vue";
 import {
-  NAlert, NButton, NCard, NForm, NFormItem, NInput, NSpace, NSwitch, NText, useMessage,
+  NAlert, NButton, NCard, NForm, NFormItem, NInput, NSpace, NText, useMessage,
 } from "naive-ui";
 import PageHeader from "../components/PageHeader.vue";
 import { post, put } from "../api/client";
@@ -16,7 +16,6 @@ const message = useMessage();
 const form = reactive({
   appid: "",
   secret: "",
-  intents: true,
 });
 
 // 测试状态：idle / testing / ok / fail
@@ -41,7 +40,6 @@ async function testConnection() {
     const res = await post("/api/test-connection", {
       appid: form.appid,
       secret: form.secret,
-      intents: form.intents,
     });
     if (res?.ok) {
       testState.value = "ok";
@@ -63,7 +61,6 @@ async function saveAndEnter() {
     await put("/api/config", {
       appid: form.appid,
       secret: form.secret,
-      intents: form.intents,
     });
     const res = await window.qqbot.restartCore();
     // restartCore 在握手成功（core-ready 已广播）后返回
@@ -101,10 +98,6 @@ async function saveAndEnter() {
             placeholder="QQ 开放平台 Secret"
             @update:value="onFormChange"
           />
-        </n-form-item>
-        <n-form-item label="Intents">
-          <n-switch v-model:value="form.intents" @update:value="onFormChange" />
-          <n-text depth="3" style="margin-left: 8px">订阅公域消息事件</n-text>
         </n-form-item>
       </n-form>
 

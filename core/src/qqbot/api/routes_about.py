@@ -1,9 +1,11 @@
 """关于信息路由：框架/核心/Python/botpy 版本与运行时长。"""
 
 import importlib.metadata
+import os
 import platform
 import time
 
+import botpy
 from fastapi import APIRouter, Depends, Request
 
 from qqbot.api import auth
@@ -12,6 +14,9 @@ router = APIRouter(dependencies=[Depends(auth.verify_token)])
 
 # 仓库地址，未配置时为 None，前端将禁用"项目主页"按钮
 REPO_URL = None
+
+# 版本注入变量：Electron 主进程 spawn 核心时写入 app.getVersion()
+APP_VERSION_ENV = "QQBOT_APP_VERSION"
 
 
 def _pkg_version(dist_name: str) -> str:
@@ -22,6 +27,33 @@ def _pkg_version(dist_name: str) -> str:
         return "unknown"
 
 
+def _app_version() -> str:
+    """应用版本（框架与核心同步发版，同一个值）。
+
+    为什么先读环境变量：打包成 PyInstaller onedir 之后，`_internal/` 里只有
+    第三方库的 dist-info，**没有 qqbot-core 自己的** —— `importlib.metadata`
+    在正式包里永远拿不到版本，关于页显示 unknown 就是这么来的（0.3.22 前）。
+    版本权威只有 electron/package.json 一处，由主进程启动核心时注入环境变量；
+    这里刻意不再写一份 Python 侧常量，否则又会变成两处定义。
+    """
+    injected = os.environ.get(APP_VERSION_ENV, "").strip()
+    if injected:
+        return injected
+    return _pkg_version("qqbot-core")
+
+
+def _botpy_version() -> str:
+    """botpy 版本：包内 `__version__` 优先。
+
+    同上，qq-botpy-v2 的 dist-info 也没进包，但 `botpy.__version__` 是模块级
+    常量，PyInstaller 把它连同字节码一起打包，正式包里读得到（实测 1.0.2）。
+    """
+    version = getattr(botpy, "__version__", None)
+    if version:
+        return str(version)
+    return _pkg_version("qq-botpy-v2")
+
+
 @router.get("/api/about")
 async def about(request: Request) -> dict:
     """关于信息：版本、Bot 名称与运行时长。"""
@@ -29,11 +61,12 @@ async def about(request: Request) -> dict:
     provider = request.app.state.bot_status_provider
     if provider is not None:
         bot_name = provider().get("bot_name")
+    version = _app_version()
     return {
-        "framework_version": _pkg_version("qqbot-core"),
-        "core_version": _pkg_version("qqbot-core"),
+        "framework_version": version,
+        "core_version": version,
         "python_version": platform.python_version(),
-        "botpy_version": _pkg_version("qq-botpy-v2"),
+        "botpy_version": _botpy_version(),
         "sdk_bot_name": bot_name,
         "uptime": time.time() - request.app.state.started_at,
         "repo_url": REPO_URL,

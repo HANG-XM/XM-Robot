@@ -20,6 +20,9 @@ _MESSAGE_MIGRATIONS: dict[str, str] = {
     "message_type": "INTEGER DEFAULT 0",
     "timestamp": "INTEGER DEFAULT 0",
     "direction": "VARCHAR DEFAULT 'in'",
+    # 附件 JSON 文本。刻意不给 DEFAULT：NULL 才是「这条消息没有附件」，
+    # 给 '' 会让读侧多一种「空串也是空」的分支。
+    "media": "TEXT",
 }
 
 

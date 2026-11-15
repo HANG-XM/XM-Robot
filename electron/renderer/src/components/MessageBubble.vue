@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import { openCtxMenu } from "./ctxMenu";
 
 const props = defineProps({
@@ -18,6 +18,36 @@ const nickname = computed(() => {
 const timeText = computed(() =>
   new Date(props.msg.timestamp * 1000).toLocaleTimeString("zh-CN")
 );
+
+// ---------- 附件 ----------
+// 平台把图片/文件放在 attachments 里，正文 content 往往是空串。
+// 实时流从 WS payload 拿 media（MessageEvent.to_payload 带它），
+// 历史检索从 /api/messages 拿（0.3.22 起 messages 表才有 media 列）。
+const media = computed(() => (Array.isArray(props.msg.media) ? props.msg.media : []));
+
+/** 图片判定顺序：MIME → 有无宽高 → 扩展名（平台对同一张图给的信息并不齐）。 */
+const IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp)$/i;
+function isImage(m) {
+  if (String(m.content_type || "").startsWith("image/")) return true;
+  if (m.width && m.height) return true;
+  return IMAGE_EXT.test(String(m.filename || ""));
+}
+
+const images = computed(() => media.value.filter(isImage));
+const files = computed(() => media.value.filter((m) => !isImage(m)));
+
+// 加载失败的缩略图单独记，避免一张挂了留下一个破图标
+const broken = ref(new Set());
+function onImgError(i) {
+  broken.value = new Set([...broken.value, i]);
+}
+
+function formatSize(n) {
+  if (!n || n < 0) return "";
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
 
 // content 为空的媒体类消息给个占位文案：7=富媒体，8=图文卡片。
 // （8 正常情况下 sender 会记成「[图文卡片] 标题」，这里只是兜底老数据/异常路径）
@@ -43,7 +73,31 @@ function onContextMenu(e) {
         <span class="scene">{{ sceneText }}</span>
         <span class="time">{{ timeText }}</span>
       </div>
-      <div class="content">{{ msg.content || emptyLabel }}</div>
+
+      <div v-if="images.length" class="media-grid">
+        <template v-for="(m, i) in images" :key="`img-${i}`">
+          <a
+            v-if="!broken.has(i) && m.url"
+            :href="m.url"
+            target="_blank"
+            rel="noreferrer"
+            class="thumb-link"
+            :title="m.filename || '点击查看原图'"
+          >
+            <img :src="m.url" class="thumb" loading="lazy" @error="onImgError(i)" />
+          </a>
+          <div v-else class="thumb-broken">图片加载失败</div>
+        </template>
+      </div>
+
+      <div v-for="(m, i) in files" :key="`file-${i}`" class="file-row">
+        <span class="file-name">{{ m.filename || "未命名文件" }}</span>
+        <span v-if="m.size" class="file-size">{{ formatSize(m.size) }}</span>
+        <a v-if="m.url" :href="m.url" target="_blank" rel="noreferrer" class="file-open">打开</a>
+      </div>
+
+      <div v-if="msg.content" class="content">{{ msg.content }}</div>
+      <div v-else-if="!media.length" class="content">{{ emptyLabel }}</div>
     </div>
   </div>
 </template>
@@ -80,4 +134,41 @@ function onContextMenu(e) {
   line-height: 18px;
 }
 .content { white-space: pre-wrap; word-break: break-all; font-size: 14px; line-height: 1.55; }
+
+/* 附件：缩略图定高裁切，点开看原图 */
+.media-grid { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 4px; }
+.thumb-link { display: block; line-height: 0; }
+.thumb {
+  width: 140px;
+  height: 140px;
+  object-fit: cover;
+  border-radius: 8px;
+  background: var(--brand-soft);
+  cursor: zoom-in;
+}
+.thumb-broken {
+  width: 140px;
+  height: 56px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  background: var(--brand-soft);
+  color: var(--muted);
+  font-size: 12px;
+}
+.file-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  margin-bottom: 4px;
+  border-radius: 8px;
+  background: var(--brand-soft);
+  font-size: 13px;
+  max-width: 320px;
+}
+.file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-size { color: var(--muted); font-size: 12px; flex: none; }
+.file-open { flex: none; font-size: 12px; }
 </style>

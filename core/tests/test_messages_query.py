@@ -172,10 +172,12 @@ def test_recent_shape_unchanged(db):
         "group_openid",
         "content",
         "message_type",
+        "media",
         "direction",
         "message_scene",
         "timestamp",
     }
+    assert r["messages"][0]["media"] is None, "无附件的行 media 必须是 None（不是空列表）"
 
 
 # ---------- CSV 导出 ----------

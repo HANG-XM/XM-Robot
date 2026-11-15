@@ -157,6 +157,26 @@ def _degraded_settings() -> Settings:
     return settings
 
 
+def _enforce_intents(settings: Settings) -> Settings:
+    """订阅事件恒开（0.3.22 起）。
+
+    `intents=false` 等价于 `Intents.none()`：机器人**一条消息都收不到**，而界面上
+    看不出任何异常。这不是能交给用户选的开关（设置页与引导页已移除），所以历史
+    配置里残留的 false 在启动时纠正为 true 并留一条警告 —— 否则用户会陷在
+    「文件里写着 false、界面上没这个选项、机器人就是不动」且没有任何自救入口。
+
+    刻意不把纠正结果写回 config.toml：写回会抹掉用户手写的注释与排版，而每次
+    启动一条 warning 的代价远小于改坏用户的配置文件。
+    """
+    if not settings.intents:
+        logger.warning(
+            "配置 intents=false（订阅事件全关，机器人收不到任何消息），已按 0.3.22 起的"
+            "规则强制改为 true；该项已不再由界面维护，可以从 config.toml 里删掉"
+        )
+        settings.intents = True
+    return settings
+
+
 def load_settings() -> Settings:
     """加载核心配置（config/config.toml，环境变量可覆盖）。
 
@@ -164,20 +184,22 @@ def load_settings() -> Settings:
     供 /api/status 暴露给前端。两类失败形态分开记录，修复动作不同：
     语法/编码/IO → 文件本身坏了，必须改文件；
     字段校验失败 → 文件语法正常、个别字段值不合法（也可能来自 QQBOT_* 环境变量）。
+
+    三个出口都过一遍 `_enforce_intents`：订阅事件是框架的硬前提，不是可选项。
     """
     if CONFIG_PATH.exists():
         try:
             tomllib.loads(CONFIG_PATH.read_text(encoding="utf-8"))
             # 合法 TOML 但字段类型损坏（如 appid = 123）在此处由 pydantic 校验抛出：
             # Settings() 必须留在 try 内，否则异常冒泡会导致核心在打印握手行前退出
-            return Settings()
+            return _enforce_intents(Settings())
         except _CONFIG_ERRORS as e:
             logger.error(
                 "配置文件无法读取或解析（语法/编码/IO）：{} → {}。已使用默认配置启动，"
                 "请检查文件内容后通过设置页导入合法配置修复",
                 CONFIG_PATH, e,
             )
-            return _degraded_settings()
+            return _enforce_intents(_degraded_settings())
         except ValidationError as e:
             logger.error(
                 "配置文件字段校验失败（TOML 语法正常，是个别字段值不合法，如 appid = 123 缺引号）："
@@ -185,5 +207,5 @@ def load_settings() -> Settings:
                 "已使用默认配置启动，可通过设置页导入合法配置修复",
                 CONFIG_PATH, e,
             )
-            return _degraded_settings()
-    return Settings()
+            return _enforce_intents(_degraded_settings())
+    return _enforce_intents(Settings())
