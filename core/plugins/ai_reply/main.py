@@ -23,20 +23,23 @@
 from __future__ import annotations
 
 import asyncio
+import random
 import re
+from pathlib import Path
 
 import aiohttp
 
 from qqbot.logging import get_logger
 from qqbot.plugin import Plugin
-from qqbot.storage import db as storage_db
-from qqbot.storage.kv import KVStore
 
 log = get_logger("plugin.ai_reply")
 
 # 与 qqbot.framework.dispatcher._LEADING_MENTION 同规则：<@xxx> 记 1~64 个非空白字符。
 # 框架只在「命令匹配」前剥 @ 段；总线发布的是原文，所以这里要自己剥一遍。
 _LEADING_MENTION = re.compile(r"^(?:\s*<@[^>\s]{1,64}>\s*)+")
+
+# AI 在回答末尾输出的表情标记：[表情:happy]（中英文冒号都认，标签限英文数字下划线）
+_STICKER_TAG = re.compile(r"\[表情[:：]\s*([a-zA-Z0-9_]+)\s*\]")
 
 
 class AiReplyPlugin(Plugin):
@@ -49,10 +52,8 @@ class AiReplyPlugin(Plugin):
         self._history: dict[str, list[dict]] = {}
         # 限制同时进行的 AI 请求数，防止群里连发消息把并发打爆
         self._semaphore = asyncio.Semaphore(3)
-        # 会话配额计数（群按群、私聊按人；永久累计，存库）：与命令插件的
-        # ctx.kv 同命名空间同源。总线回调没有 ctx，只能自建；
-        # KVStore 构造不碰库，engine 由主程序 init_db。
-        self._kv = KVStore("plugin:ai_reply", storage_db)
+        # 最近发过的表情包文件名（内存态，热重载即清）：挑选时避开，防止连续重复
+        self._sticker_recent: list[str] = []
 
     # ---------- 生命周期 ----------
 
@@ -107,34 +108,51 @@ class AiReplyPlugin(Plugin):
             return
 
         answer = await self._ask(api_key, question, self._session_key(event))
-        # 回答为空也算一种「失败要有出口」：宁可说一句，不让用户对着空气等
-        await self._send_answer(event, answer or "AI 返回了空回答，再问一次试试。")
+        answer = answer or "AI 返回了空回答，再问一次试试。"
+        # 场景化表情包：解析 AI 在回答末尾输出的 [表情:xxx] 标记（有就剥掉，
+        # 发完文本按标签配图）；没标记时 _maybe_send_sticker 内部按概率随机兜底
+        tag_match = _STICKER_TAG.search(answer)
+        sticker_tag = tag_match.group(1).lower() if tag_match else None
+        if tag_match:
+            answer = _STICKER_TAG.sub("", answer).strip()
+        await self._send_answer(event, answer, sticker_tag=sticker_tag)
 
     # ---------- 回复 ----------
 
     # 被动回复上限：群 5 条 / 单聊 4 条（reply_manager.py 官方约束），留 1 条余量
     _MAX_SEGMENTS = 3
 
-    async def _send_answer(self, event, answer: str) -> None:
+    async def _send_answer(self, event, answer: str, sticker_tag: str | None = None) -> None:
         """把 AI 回答按**空行**拆成多条发送。
 
         AI 回答天然就有段落空行，无需角色卡配合；回答只有一段（无空行）时
         整条发，行为与单条回复完全一致。注意：切分点由 AI 的段落习惯决定，
         超出上限的段落合并进最后一条发出（前短后大是已知代价，用户拍板接受）。
         记忆里存的是**原始全文**（拆分只影响展示，不影响上下文）。
-        中途某条被群配额拦下（_reply 返回 False）就停发剩余段落——
-        告别语由 _reply 自己补，这里不重复发。
+        中途某条发送失败（_reply 返回 False）就停发剩余段落；
+        至少发出一段后附表情包：AI 给了 sticker_tag 就按标签挑（场景化），
+        没给则按概率随机（见 _maybe_send_sticker）。
+        回答剥掉标记后为空（AI 只输出了一个标记）→ 跳过文本，直接发表情包。
         """
+        if not answer.strip():
+            await self._maybe_send_sticker(event, label=sticker_tag)
+            return
         segments = [s.strip() for s in re.split(r"\n\s*\n+", answer) if s.strip()]
         if len(segments) <= 1:
-            await self._reply(event, answer)
+            if await self._reply(event, answer):
+                await self._maybe_send_sticker(event, label=sticker_tag)
             return
         if len(segments) > self._MAX_SEGMENTS:
             head, tail = segments[: self._MAX_SEGMENTS - 1], segments[self._MAX_SEGMENTS - 1 :]
             segments = head + ["\n\n".join(tail)]
+        sent_any = False
         for seg in segments:
             if not await self._reply(event, seg):
                 break
+            sent_any = True
+        # 文本一条都没发出去（被动额度耗尽）就不再浪费一次上传
+        if sent_any:
+            await self._maybe_send_sticker(event, label=sticker_tag)
 
     # ---------- 命令前缀 ----------
 
@@ -204,7 +222,13 @@ class AiReplyPlugin(Plugin):
             max_history = 0
 
         messages: list[dict] = []
-        if system_prompt:
+        # 表情包规则追加在用户 system_prompt **之后**（不改动用户配置本身）：
+        # 标签列表每次现算（sorted 稳定排序），只有往目录加/删图才会变化，
+        # 前缀稳定性对 DeepSeek 的上下文缓存友好
+        sticker_rule = self._sticker_prompt_rule()
+        if sticker_rule:
+            messages.append({"role": "system", "content": system_prompt + sticker_rule})
+        elif system_prompt:
             messages.append({"role": "system", "content": system_prompt})
         messages.extend(self._history.get(session_key, []))
         messages.append({"role": "user", "content": question})
@@ -264,26 +288,9 @@ class AiReplyPlugin(Plugin):
     async def _reply(self, event, text: str) -> bool:
         """总线回调里没有 ctx，直连 sender。用纯文本 reply，不赌 markdown 权限。
 
-        会话配额（AIGC 限额场景）：群按群 openid、私聊按用户 openid 各自计数，
-        插件发出的**每一条**消息（含分段、含错误提示）在**发送成功后**计数，
-        达到 group_limit 就停发，并紧接着补发一次告别语
-        （「发完第 N 条紧接着告别」，用户拍板）。
-        计数永久存库，重启/热重载不清零；配额用尽后的所有触发静默忽略，
-        不再调 AI 接口（省 token）。
-        返回 False = 本条没有发出（配额拦下或发送失败），调用方应停止续发。
+        返回 False = 发送失败（多半是被动回复额度耗尽 / msg_id 过期），
+        调用方应停止续发。失败只记日志，绝不把总线回调炸了。
         """
-        sid = str(
-            getattr(event, "group_openid", None) or getattr(event, "user_openid", None) or ""
-        )
-        limit = self._group_limit()
-        # 白名单会话（群/私聊均可）完全不受配额约束：不计数、不停发、无告别语
-        counter = ""
-        if sid and limit > 0 and sid not in self._whitelist():
-            counter = f"session_sent:{sid}"
-        if counter and int(self._kv.get(counter, 0) or 0) >= limit:
-            # 额度已尽：告别语只在尚未成功发出过时补发一次，之后彻底安静
-            await self._farewell(event, sid)
-            return False
         try:
             sender = getattr(self._framework, "sender", None)
             if sender is None:
@@ -291,52 +298,115 @@ class AiReplyPlugin(Plugin):
                 return False
             await sender.reply(event, text)
         except Exception:
-            # 回复失败多半是被动回复额度耗尽 / msg_id 过期 —— 记日志，别把总线回调炸了
             log.exception("AI 回复发送失败：user={}", getattr(event, "user_openid", "?"))
             return False
-        if counter:
-            count = int(self._kv.get(counter, 0) or 0) + 1
-            self._kv.set(counter, count)
-            if count >= limit:
-                await self._farewell(event, sid)
         return True
 
-    def _group_limit(self) -> int:
-        """每个会话（群 / 私聊用户）累计回复上限（条）；0 或配置非法 = 不限制。"""
-        try:
-            return int(self.config.get("group_limit") or 0)
-        except (TypeError, ValueError):
-            return 0
+    # ---------- 表情包 ----------
 
-    def _whitelist(self) -> set[str]:
-        """配额白名单（群 openid / 用户 openid 混填）；配置不是列表时视为空。"""
-        raw = self.config.get("whitelist")
-        if not isinstance(raw, list):
-            return set()
-        return {str(x).strip() for x in raw if str(x).strip()}
+    # 与 framework.rich_media.IMAGE_EXTS 同口径；. 后缀带点便于和 Path.suffix 直接比
+    _STICKER_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"}
+    # 只进随机池、不进 AI 标签表的类目前缀（场景/彩蛋图，语义太弱没有挑选价值）
+    _STICKER_HIDDEN = {"scene"}
 
-    async def _farewell(self, event, sid: str) -> None:
-        """达到会话配额后的一次性告别语（群 / 私聊同一份文案）。
+    def _sticker_pool(self, label: str | None = None) -> list[Path]:
+        """扫描表情包目录，可按标签过滤。
 
-        「已发出」标记成功发出后才置位（存 KV，永久）——发送失败不置位，
-        下次触发会重试；成功置位后对该会话**永不重发**。告别语本身不计入配额
-        （它走 sender 直发，不经 _reply 的计数）。
+        标签 = 文件名去掉尾部 ``_NN`` 序号（happy_01.gif -> happy）。命名规范
+        由整理脚本统一（英文 slug + 两位序号），改文件名即改标签，无需映射表。
+
+        **每次现扫不缓存**：目录就几十个文件，开销可忽略；换来的是往目录里
+        丢新图即时生效，不用重载插件。目录没配 / 不存在 / 没有图片都返回空列表，
+        由调用方静默跳过（表情包是锦上添花，缺了不能吵）。
         """
-        flag = f"session_farewell:{sid}"
-        if self._kv.get(flag, False):
+        raw = str(self.config.get("sticker_dir") or "").strip()
+        if not raw:
+            return []
+        d = Path(raw).expanduser()
+        if not d.is_dir():
+            log.warning("表情包目录不存在，跳过：{}", d)
+            return []
+        files = [
+            p for p in d.iterdir()
+            if p.is_file() and p.suffix.lower() in self._STICKER_EXTS
+        ]
+        if label is not None:
+            files = [p for p in files if self._sticker_slug(p) == label]
+        return sorted(files)
+
+    @staticmethod
+    def _sticker_slug(p: Path) -> str:
+        """文件名 -> 标签：happy_01.gif -> happy；happy.gif -> happy。"""
+        stem = p.stem
+        return stem.rsplit("_", 1)[0] if "_" in stem else stem
+
+    def _sticker_labels(self) -> list[str]:
+        """给 AI 的标签表：目录里出现过的类目，排除隐藏类目，稳定排序。"""
+        slugs = {self._sticker_slug(p) for p in self._sticker_pool()}
+        slugs -= self._STICKER_HIDDEN
+        return sorted(slugs)
+
+    def _sticker_prompt_rule(self) -> str:
+        """表情包规则段（追加在用户 system_prompt 之后）；没图没标签就返回空。"""
+        labels = self._sticker_labels()
+        if not labels:
+            return ""
+        return (
+            "\n\n[表情包使用规则] 你可以在回答的最后另起一行输出一个表情标记来表达"
+            "当前情绪，格式：[表情:标签]。可用标签：" + "、".join(labels) +
+            "。要求：最多输出一个；只在情绪贴切时用（大约三成的回答），"
+            "不要每条都带；没有合适的标签就不要输出；标记之外不要解释它。"
+        )
+
+    def _pick_sticker(self, label: str | None) -> Path | None:
+        """从池里挑一张，避开最近发过的（全发过一轮就清空重来）。"""
+        pool = self._sticker_pool(label)
+        if not pool:
+            return None
+        fresh = [p for p in pool if p.name not in self._sticker_recent]
+        if not fresh:
+            self._sticker_recent.clear()
+            fresh = pool
+        picked = random.choice(fresh)
+        self._sticker_recent.append(picked.name)
+        del self._sticker_recent[:-5]
+        return picked
+
+    async def _maybe_send_sticker(self, event, label: str | None = None) -> None:
+        """发一张表情包（被动回复 msg_type=7）。
+
+        label 非 None = AI 指定了标签（场景化路径，不再掷概率）；label 为
+        None = 兜底路径，按 sticker_prob 概率随机。未知标签静默跳过（AI 编了
+        不存在的标签时不能报错刷屏）。任何失败只记 warning，绝不影响已经
+        发出的文本回答。上传与发送必须同 scene（群/单聊端点互不通用，0.3.23
+        契约），scene 从 event 现推。
+
+        注意：表情包占一个被动回复名额（群 5 条 / 单聊 4 条），文本最多
+        3 段 + 表情包 1 张，不超限。
+        """
+        if label is None:
+            try:
+                prob = float(self.config.get("sticker_prob") or 0)
+            except (TypeError, ValueError):
+                prob = 0.0
+            if not 0 < prob <= 1 or random.random() >= prob:
+                return
+        path = self._pick_sticker(label)
+        if path is None:
+            if label is not None:
+                log.debug("表情包标签无可用图片，跳过：{}", label)
             return
-        text = str(self.config.get("group_limit_message") or "").strip()
-        if not text:
-            log.warning("会话 {} 已达配额上限，但未配置 group_limit_message，跳过告别语", sid)
+        group_id = getattr(event, "group_openid", None)
+        scene = "group" if group_id else "c2c"
+        target = group_id or getattr(event, "user_openid", None) or ""
+        rm = getattr(self._framework, "rich_media", None)
+        sender = getattr(self._framework, "sender", None)
+        if rm is None or sender is None:
+            log.warning("framework 缺少 rich_media/sender，跳过表情包")
             return
         try:
-            sender = getattr(self._framework, "sender", None)
-            if sender is None:
-                log.error("framework.sender 不存在，无法发送会话配额告别语")
-                return
-            await sender.reply(event, text)
+            info = await rm.upload_media(scene, target, str(path), 1)
+            await sender.reply_media(event, info["file_info"])
+            log.info("表情包已发送：{}（{}，标签={}）", path.name, scene, label or "随机")
         except Exception:
-            log.exception("会话配额告别语发送失败（下次触发会重试）：session={}", sid)
-            return
-        self._kv.set(flag, True)
-        log.info("会话 {} 已达配额上限（{} 条），告别语已发出", sid, self._group_limit())
+            log.warning("表情包发送失败（不影响文本回答）：{}", path.name, exc_info=True)

@@ -144,7 +144,8 @@ class Dispatcher:
         顺着往下读就是它的一生。以群里发「@小梦 /签到」为例：
 
             安检    a0    是机器人自己发的吗？→ 是就丢弃，整段结束
-                    a0.5  发消息的人/群在黑名单吗？→ 当没看见，整段结束
+                    a0.5  发消息的人/群在黑名单吗？→ 入库打标记、只发 message.blocked，
+                          不处理（不进总线、不匹配命令），整段结束
             识别    a1    剥掉全部「@小梦」段（开头 + 正文中段；<@all> 原样保留）
                           → body   = 剥完 @ 的干净正文，如 '/签到'
                           → at_bot = 这条 @ 了机器人吗（开头或句中 @ 都算）
@@ -181,12 +182,20 @@ class Dispatcher:
             log.debug("丢弃机器人消息：user={} event={}", event.user_openid, event.event_type)
             return DispatchResult()
 
-        # a0.5 黑名单命中：整条消息按「不存在」处理——不建上下文、不写库、不进总线、
-        #     不匹配命令；仅**首次**命中回一条被动提醒（已提醒状态持久化，重启不重复）。
+        # a0.5 黑名单命中：**入库但不处理**（0.3.24 起）。
+        #      以前是整条丢弃——消息流里完全看不出有人在被拦，用户只能看到
+        #      「机器人在群里明明在线却一句话不回」。现在拆成两件事：
+        #        · 写库并打 blocked=1：消息流照常出现，前端渲染成灰扑扑的
+        #          「已拉黑 · 未处理」，一眼区分「没处理」和「没收到」
+        #        · 只发 message.blocked，**不发 message.received**：订阅总线的插件
+        #          （ai_reply 等）收不到，AI 不会回黑名单用户；命令也不匹配
+        #      首次命中仍回一条被动提醒（已提醒状态持久化，重启不重复）。
         if self.blacklist is not None:
             blocked_id = self.blacklist.hit(event.user_openid, event.group_openid)
             if blocked_id:
-                log.info("黑名单命中，忽略消息：id={} user={} event={}", blocked_id, event.user_openid, event.event_type)
+                log.info("黑名单命中，仅入库不处理：id={} user={} event={}", blocked_id, event.user_openid, event.event_type)
+                self._store_inbound(event, blocked=1)
+                await self.bus.publish("message.blocked", replace(event, blocked=True))
                 await self._notify_blacklisted(event, blocked_id)
                 return DispatchResult(error=f"已拉黑：{blocked_id}")
 
@@ -219,28 +228,7 @@ class Dispatcher:
 
         # b. 写入 messages 表（历史回填数据源；DB 未初始化/写库失败不影响分发）
         #    注意存的是 event.content = 平台原文（带 @ 段）——消息流显示用户原话。
-        #    写库失败只警告不中断：聊天机器人不该因为数据库挂了就连消息都不分发。
-        try:
-            from qqbot.storage import models as storage_models
-            from qqbot.storage.db import get_session
-
-            with get_session() as session:
-                session.add(storage_models.Message(
-                    msg_id=event.msg_id,
-                    event_type=event.event_type,
-                    user_openid=event.user_openid,
-                    group_openid=event.group_openid,
-                    content=event.content,
-                    message_type=event.message_type,
-                    # 附件落 JSON：图片/文件类消息的 content 往往是空串，
-                    # 不存附件这一行在消息流里就只剩一个空气泡（见 models.Message.media）
-                    media=dump_media(event.media),
-                    direction="in",
-                    timestamp=event.timestamp,
-                ))
-                session.commit()
-        except Exception:
-            log.warning("消息写库失败（不影响分发）", exc_info=True)
+        self._store_inbound(event)
 
         # c. 发布到总线（WebSocket 推送器订阅 message.received）。（AI 的路）
         #    消息以配置前缀（command_prefix，默认'/'）或兜底 '/' 开头时，
@@ -388,6 +376,36 @@ class Dispatcher:
             await publish_notify(self.bus, "plugin_error", "插件执行异常", f"{cmd.plugin_name}/{name}: {e!r}")
             return DispatchResult(matched=cmd.name, sent=False, error=str(e))
         return DispatchResult(matched=cmd.name, sent=True)
+
+    def _store_inbound(self, event: MessageEvent, *, blocked: int = 0) -> None:
+        """把收到的消息写进 messages 表（消息流 / 历史检索的唯一数据源）。
+
+        blocked=1 表示命中黑名单：这条**只入库备查**，调用方必须跳过总线与
+        命令匹配。写库失败只警告不中断——聊天机器人不该因为数据库挂了就
+        连消息都不分发（这条红线 0.3.9 起就没变过）。
+        """
+        try:
+            from qqbot.storage import models as storage_models
+            from qqbot.storage.db import get_session
+
+            with get_session() as session:
+                session.add(storage_models.Message(
+                    msg_id=event.msg_id,
+                    event_type=event.event_type,
+                    user_openid=event.user_openid,
+                    group_openid=event.group_openid,
+                    content=event.content,
+                    message_type=event.message_type,
+                    # 附件落 JSON：图片/文件类消息的 content 往往是空串，
+                    # 不存附件这一行在消息流里就只剩一个空气泡（见 models.Message.media）
+                    media=dump_media(event.media),
+                    direction="in",
+                    timestamp=event.timestamp,
+                    blocked=blocked,
+                ))
+                session.commit()
+        except Exception:
+            log.warning("消息写库失败（不影响分发）", exc_info=True)
 
     async def _notify_blacklisted(self, event: MessageEvent, blocked_id: str) -> None:
         """黑名单首次命中的被动提醒：只发一次（状态在 Blacklist 里持久化）。

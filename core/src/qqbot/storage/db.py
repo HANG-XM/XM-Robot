@@ -23,6 +23,9 @@ _MESSAGE_MIGRATIONS: dict[str, str] = {
     # 附件 JSON 文本。刻意不给 DEFAULT：NULL 才是「这条消息没有附件」，
     # 给 '' 会让读侧多一种「空串也是空」的分支。
     "media": "TEXT",
+    # 黑名单拦截标记。同样不给 DEFAULT：老行 NULL = 当年正常处理过，语义正好；
+    # 写侧只在命中黑名单时显式写 1，SQLModel 新建行由字段默认值给 0。
+    "blocked": "INTEGER",
 }
 
 

@@ -10,6 +10,9 @@ const props = defineProps({
 // 老数据 / 回填接口缺 direction 时按 in 处理。
 const isOut = computed(() => props.msg.direction === "out");
 const isC2c = computed(() => props.msg.message_scene === "c2c");
+// 黑名单命中：后端照常入库（blocked=1）但没处理——不进总线、不匹配命令。
+// 老数据没有这个字段（undefined）、API 给 false，两种都当「正常消息」。
+const isBlocked = computed(() => props.msg.blocked === true || props.msg.blocked === 1);
 const sceneText = computed(() => (isOut.value ? "发出" : isC2c.value ? "单聊" : "群聊"));
 const nickname = computed(() => {
   if (isOut.value) return "机器人";
@@ -66,11 +69,12 @@ function onContextMenu(e) {
 </script>
 
 <template>
-  <div class="bubble-row" :class="{ out: isOut }" @contextmenu.prevent="onContextMenu">
-    <div class="bubble" :class="{ out: isOut }">
+  <div class="bubble-row" :class="{ out: isOut, blocked: isBlocked }" @contextmenu.prevent="onContextMenu">
+    <div class="bubble" :class="{ out: isOut, blocked: isBlocked }">
       <div class="meta">
         <span class="nick">{{ nickname }}</span>
         <span class="scene">{{ sceneText }}</span>
+        <span v-if="isBlocked" class="blocked-tag" title="此人/本群在黑名单里，消息只记录不处理">已拉黑 · 未处理</span>
         <span class="time">{{ timeText }}</span>
       </div>
 
@@ -120,6 +124,27 @@ function onContextMenu(e) {
   background: var(--bubble-out);
   border-bottom-left-radius: 4px;
   border-bottom-right-radius: 12px;
+}
+/* 黑名单消息：只记录、不处理。虚线边 + 正文压暗表示「看见了但故意不理」，
+   刻意不用红色 —— 红是「出错」，这里一切正常，只是被策略拦下。
+   压暗只作用正文：整块 opacity 会把虚线边一起压淡，反而看不出边框。 */
+.bubble.blocked {
+  background: transparent;
+  border: 1px dashed var(--warning);
+}
+.bubble.blocked .content {
+  color: var(--text-2);
+  opacity: 0.8;
+}
+.blocked-tag {
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--warning-soft);
+  color: var(--warning);
+  font-size: 11px;
+  line-height: 18px;
+  font-weight: 600;
+  white-space: nowrap;
 }
 .meta {
   font-size: 12px;

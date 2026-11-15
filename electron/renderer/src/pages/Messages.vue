@@ -56,13 +56,14 @@ function mediaLabel(row) {
   return parts.join(" ");
 }
 
-/** 内容列：正文 + 附件摘要；两者都空才退回媒体占位。 */
+/** 内容列：正文 + 附件摘要；两者都空才退回媒体占位。
+ *  黑名单拦截的消息加前缀标记——表格里没有气泡的虚线边可用，
+ *  只能靠文字，否则和正常消息完全分辨不出。 */
 function contentCell(row) {
   const text = row.content || "";
   const label = mediaLabel(row);
-  if (text && label) return `${text}  ${label}`;
-  if (text || label) return text || label;
-  return row.message_type === 7 ? "[媒体消息]" : "";
+  const body = text && label ? `${text}  ${label}` : text || label || (row.message_type === 7 ? "[媒体消息]" : "");
+  return row.blocked ? `[已拉黑·未处理] ${body}` : body;
 }
 
 const columns = [
@@ -313,10 +314,12 @@ onBeforeUnmount(() => {
       <n-data-table
         v-else
         :key="tableKey"
+        class="live-table"
         :columns="columns"
         :data="store.displayed"
         size="small"
-        :pagination="{ pageSize: 20 }"
+        flex-height
+        :pagination="{ pageSize: 50 }"
       />
     </template>
 
@@ -414,9 +417,26 @@ onBeforeUnmount(() => {
   background: var(--border);
 }
 
-/* 历史检索：过滤卡固定高，表格占满剩余空间滚动。
-   min-height 是兜底：flex-height 的表格在父级高度算成 0 时会退化成「只有表头」，
-   看起来就是「查了也没内容」。 */
+/* 历史检索：过滤卡固定高，表格自己算高度。
+   ── 为什么不用 flex: 1 ──
+   flex: 1 的 basis 是 0%，高度依赖父链一路 height:100% 传下来；这条链断在
+   n-layout-content 的滚动容器上时，表格会被算成 0 高度，而 flex-height 的表格
+   在 0 高度下只剩表头 —— 实际退到 min-height 兜底（0.3.24 前是 240px，
+   用户原话「现在太小了」）。这里直接用视口减去本页固定占位（上下 padding 44 +
+   页头 ~51 + 工具条 ~40 + 过滤卡 ~64 + 余量 20 ≈ 220），任何父级布局下都成立。
+   flex: none 是必须的：flex-basis 0% 会盖掉 height，加了等于没加。 */
 .filter-card { margin-bottom: 12px; flex: none; }
-.history-table { flex: 1; min-height: 240px; }
+.history-table {
+  flex: none;
+  height: calc(100vh - 220px);
+  min-height: 420px;
+}
+
+/* 实时流的表格视图与历史检索对齐同高：两处都是 50 行/页的全量表格，
+   高度不一样会让切换视图时眼睛要重新找位置（页头 + 工具条 ≈ 190，没有过滤卡）。 */
+.live-table {
+  flex: none;
+  height: calc(100vh - 190px);
+  min-height: 420px;
+}
 </style>

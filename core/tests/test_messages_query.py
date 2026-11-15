@@ -175,6 +175,8 @@ def test_recent_shape_unchanged(db):
         "media",
         "direction",
         "message_scene",
+        # 0.3.24：黑名单拦截标记（True = 只入库不处理），前端据此画虚线气泡
+        "blocked",
         "timestamp",
     }
     assert r["messages"][0]["media"] is None, "无附件的行 media 必须是 None（不是空列表）"

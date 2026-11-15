@@ -95,6 +95,11 @@ class Message(SQLModel, table=True):
     # 消息方向：in = 收到的（dispatcher 写入），out = 发出的（sender 成功出口写入）。
     # 老库经 _ensure_message_columns 补列时 DEFAULT 'in' —— 现存行全部是收到的，语义正好。
     direction: str = Field(default="in")
+    # 是否被黑名单拦下：1 = 命中了黑名单（消息只入库备查、不处理），0 / NULL = 正常处理。
+    # 0.3.24 起黑名单消息不再「无痕丢弃」——不写库会让用户在消息流里看不出有人在刷屏，
+    # 但也不能当正常消息处理（不进总线、不匹配命令）。这个列就是这两件事的分界线。
+    # 老库补列时无 DEFAULT，现存行一律 NULL，读侧按「非 1 即正常」判断。
+    blocked: int = 0
     timestamp: int = Field(default_factory=_now)  # 消息事件时间戳（秒）
     created_at: int = Field(default_factory=_now)  # 入库时间戳（秒）
 

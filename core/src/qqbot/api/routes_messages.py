@@ -65,6 +65,7 @@ def _message_item(r: models.Message) -> dict:
 
     `media` 是解析后的附件列表（无附件 / 脏数据都为 None），前端靠它渲染
     图片缩略图；老库补列后这一批行全是 None，行为与加列前一致。
+    `blocked` 是黑名单拦截标记：True 表示这条只入库备查、没被处理（老行 NULL → False）。
     """
     return {
         "msg_id": r.msg_id,
@@ -76,6 +77,7 @@ def _message_item(r: models.Message) -> dict:
         "media": load_media(r.media),
         "direction": r.direction,
         "message_scene": scene_from_event_type(r.event_type, r.group_openid),
+        "blocked": bool(r.blocked),
         "timestamp": r.timestamp,
     }
 

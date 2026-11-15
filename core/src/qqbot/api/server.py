@@ -34,7 +34,7 @@ from qqbot.logging import get_logger, log_snapshot
 log = get_logger("api")
 
 # WebSocket 推送订阅的主题
-WS_TOPICS = ("message.received", "message.sent", "status.changed", "notify")
+WS_TOPICS = ("message.received", "message.blocked", "message.sent", "status.changed", "notify")
 
 # 无效 token 的自定义关闭码
 _WS_UNAUTHORIZED_CODE = 4401

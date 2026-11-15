@@ -80,7 +80,15 @@ async function boot() {
     // 核心暂不可达或无历史：跳过回填
   }
   eventsConn = connectWs("/ws/events", (msg) => {
-    if (msg.type === "message.received" || msg.type === "message.sent") messagesStore.addFromWs(msg.data);
+    // message.blocked = 命中黑名单、只入库不处理的消息。它与 message.received 走
+    // 两条主题（插件订阅前者永远收不到黑名单消息），但前端要把两者都铺进消息流，
+    // 否则黑名单用户刷屏时界面一片死寂，看不出「被拦了」还是「机器人挂了」。
+    if (
+      msg.type === "message.received" ||
+      msg.type === "message.sent" ||
+      msg.type === "message.blocked"
+    )
+      messagesStore.addFromWs(msg.data);
     if (msg.type === "notify") window.qqbot.sendNotify(msg.data);
   });
   logsConn = connectWs("/ws/logs", (msg) => {

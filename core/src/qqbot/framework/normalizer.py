@@ -136,6 +136,9 @@ class MessageEvent:
     bot_mentions: list[str] | None = None
     at_bot: bool = False
     message_scene: str = "c2c"
+    # 被黑名单拦下：dispatcher 照常入库（供消息流展示），但**不进总线、不匹配命令**。
+    # 订阅 message.received 的插件永远看不到它；只有 message.blocked 的订阅方（前端推送）能看到。
+    blocked: bool = False
     raw: Any = None
 
     def to_payload(self) -> dict:
@@ -155,6 +158,7 @@ class MessageEvent:
             "bot_mentions": self.bot_mentions,
             "at_bot": self.at_bot,
             "message_scene": self.message_scene,
+            "blocked": self.blocked,
         }
 
 

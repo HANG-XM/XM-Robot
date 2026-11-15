@@ -300,6 +300,9 @@ class MessageSender:
             # 少写一个键就会红（那是防止 ORM 静默吞字段的唯一护栏）。
             "media": None,
             "direction": "out",
+            # 出站消息不存在「被黑名单拦下」这回事（拦的是入站），但列必须显式出现：
+            # 这里的字段集合与表列被测试钉成完全相等，少写一个键就会红。
+            "blocked": 0,
             "timestamp": int(time.time()),
         }
         # payload：WS 契约（electron 消息流按 message_scene 做场景过滤，实时路径只认它）
