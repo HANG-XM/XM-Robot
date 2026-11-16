@@ -43,4 +43,9 @@ contextBridge.exposeInMainWorld("qqbot", {
   openUserData: () => ipcRenderer.invoke("open-userdata"),
   /** 选择要发送的图片/文件：返回 { ok, path, name, size } 或 { ok:false, cancelled:true } */
   pickMediaFile: () => ipcRenderer.invoke("pick-media-file"),
+  /**
+   * 用系统默认浏览器/播放器打开链接（消息流里的图片原图、视频、文件）。
+   * 只接受 http/https；返回 { ok } 或 { ok:false, error }。
+   */
+  openExternal: (url) => ipcRenderer.invoke("open-external", url),
 });

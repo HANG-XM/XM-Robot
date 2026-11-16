@@ -72,6 +72,9 @@ class AuditLog(SQLModel, table=True):
     scene: str | None = None
     target_id: str | None = None
     detail: str = ""  # JSON 文本
+    # 失败原因（字符串化异常）。NULL = 成功 —— 这点很关键：迁移前的老数据全是
+    # 成功记录，NULL 语义正好兼容，不需要回填；写侧只在失败时填。
+    error: str | None = None
     created_at: int = Field(default_factory=_now)
 
 

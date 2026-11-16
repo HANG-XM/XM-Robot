@@ -316,6 +316,13 @@ function createWindow() {
     mainWindow.loadFile(path.join(__dirname, "renderer", "dist", "index.html"));
   }
 
+  // 任何 target="_blank" / window.open 一律交给系统浏览器，不在应用内开裸窗口
+  // （裸窗口没有工具栏、下载没处理，用户看到的就是「点了没反应」）
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) shell.openExternal(url);
+    return { action: "deny" };
+  });
+
   mainWindow.on("close", (event) => {
     if (isQuitting) return;
     const action = getCloseAction();
@@ -555,6 +562,28 @@ ipcMain.handle("open-userdata", async () => {
   const result = await shell.openPath(app.getPath("userData"));
   // openPath 返回空串表示成功，否则为错误信息
   return result ? { ok: false, error: result } : { ok: true };
+});
+
+/**
+ * 用系统默认浏览器 / 播放器打开链接（消息流的图片原图、视频、文件）。
+ *
+ * 为什么不在应用内开窗口：内嵌窗口打开 QQ 的多媒体地址只能看到图，
+ * mp4 播放和文件下载都要另配；系统浏览器直接什么都对。顺带避开
+ * 「file:// 页面 Referer 被图床拒绝」那类只在打包后才出现的问题。
+ *
+ * 只放行 http/https：渲染进程拿到的 url 来自消息内容（外部输入），
+ * 不能让它有机会触发 file:// 之类本地协议。
+ */
+ipcMain.handle("open-external", async (_e, url) => {
+  if (typeof url !== "string" || !/^https?:\/\//i.test(url.trim())) {
+    return { ok: false, error: "只允许打开 http/https 链接" };
+  }
+  try {
+    await shell.openExternal(url.trim());
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: String(err) };
+  }
 });
 
 // ---------- 应用入口 ----------

@@ -3,6 +3,13 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!--
+      打包后页面是 file:// 协议，Chromium 会给出 `Referer: file://...`。
+      QQ 的多媒体服务（multimedia.nt.qq.com.cn）见到 file:// 的 Referer 直接
+      返回 400 —— 表现就是消息流里所有入站图片裂图、点开也是 400 页面。
+      这里统一不发 Referer（实测该头是唯一变量，Sec-Fetch / Origin 都不影响）。
+    -->
+    <meta name="referrer" content="no-referrer" />
     <title>小梦框架</title>
   </head>
   <body>

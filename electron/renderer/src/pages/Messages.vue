@@ -134,7 +134,9 @@ const displayItems = computed(() => {
 
 const PAGE_SIZE = 50;
 const historyForm = reactive({
-  direction: null, // null / in / out
+  // 空串 = 全部。不用 null：Naive UI 的 SelectOption.value 只声明 string|number，
+  // 传 null 时选择器内部状态会异常（选了「全部」显示不出来），是 0.3.24 前的老坑。
+  direction: "",
   user: "",
   group: "",
   keyword: "",
@@ -148,7 +150,7 @@ const historyLoading = ref(false);
 const historyLoaded = ref(false);
 
 const directionOptions = [
-  { label: "全部", value: null },
+  { label: "全部", value: "" },
   { label: "收到", value: "in" },
   { label: "发出", value: "out" },
 ];
@@ -156,10 +158,16 @@ const directionOptions = [
 /** 把当前过滤条件拼成查询参数（检索与导出共用）。 */
 function historyParams(page) {
   const q = new URLSearchParams();
-  if (historyForm.direction) q.set("direction", historyForm.direction);
-  if (historyForm.user.trim()) q.set("user_openid", historyForm.user.trim());
-  if (historyForm.group.trim()) q.set("group_openid", historyForm.group.trim());
-  if (historyForm.keyword.trim()) q.set("keyword", historyForm.keyword.trim());
+  // 每个字段都 `|| ""`：控件清空后的值可能是 ""/null/undefined 任一，
+  // 直接 .trim() 在 null 上会抛 TypeError，整次查询静默失败。
+  const dir = historyForm.direction || "";
+  const user = (historyForm.user || "").trim();
+  const group = (historyForm.group || "").trim();
+  const keyword = (historyForm.keyword || "").trim();
+  if (dir) q.set("direction", dir);
+  if (user) q.set("user_openid", user);
+  if (group) q.set("group_openid", group);
+  if (keyword) q.set("keyword", keyword);
   if (historyForm.range) {
     q.set("start_ts", String(Math.floor(historyForm.range[0] / 1000)));
     q.set("end_ts", String(Math.floor(historyForm.range[1] / 1000)));
@@ -191,6 +199,32 @@ watch(mode, (m) => {
     queryHistory(1);
   }
 });
+
+// 条件一变就自动重查（400ms 防抖）：单条件改完立刻生效，不必再点「查询」。
+// 这也是「清除筛选后条件看起来还在」的根治办法 —— 清空即重查，表格不会停在旧结果。
+// 必须先清掉上一个定时器，否则连续改两个条件会并发打两次接口。
+let autoQueryTimer = null;
+watch(
+  historyForm,
+  () => {
+    if (mode.value !== "history") return;
+    clearTimeout(autoQueryTimer);
+    autoQueryTimer = setTimeout(() => queryHistory(1), 400);
+  },
+  { deep: true }
+);
+onBeforeUnmount(() => clearTimeout(autoQueryTimer));
+
+/** 重置：一键清空全部条件，随后由上面的 watch 自动查回全量（400ms 后）。 */
+function resetHistory() {
+  Object.assign(historyForm, {
+    direction: "",
+    user: "",
+    group: "",
+    keyword: "",
+    range: null,
+  });
+}
 
 /** 导出当前过滤条件命中的全部消息（不受分页影响）。 */
 async function exportHistory() {
@@ -367,6 +401,7 @@ onBeforeUnmount(() => {
           <n-button type="primary" size="small" :loading="historyLoading" @click="queryHistory(1)">
             查询
           </n-button>
+          <n-button size="small" :disabled="historyLoading" @click="resetHistory">重置</n-button>
           <n-button size="small" :disabled="historyLoading" @click="exportHistory">导出 CSV</n-button>
         </n-space>
       </n-card>

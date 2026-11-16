@@ -36,8 +36,10 @@ async def get_blacklist(request: Request) -> dict:
 async def add_blacklist(body: AddBody, request: Request) -> dict:
     oid = body.id.strip()
     if not oid:
+        await audit.record("blacklist.add", error="openid 不能为空")
         raise HTTPException(status_code=400, detail="openid 不能为空")
     if not _blacklist(request).add(oid):
+        await audit.record("blacklist.add", target_id=oid, error="该 id 已在黑名单中")
         raise HTTPException(status_code=400, detail="该 id 已在黑名单中")
     await audit.record("blacklist.add", target_id=oid)
     return {"ok": True}
@@ -46,6 +48,7 @@ async def add_blacklist(body: AddBody, request: Request) -> dict:
 @router.delete("/api/blacklist/{oid}")
 async def remove_blacklist(oid: str, request: Request) -> dict:
     if not _blacklist(request).remove(oid):
+        await audit.record("blacklist.remove", target_id=oid, error="该 id 不在黑名单中")
         raise HTTPException(status_code=404, detail="该 id 不在黑名单中")
     await audit.record("blacklist.remove", target_id=oid)
     return {"ok": True}

@@ -9,11 +9,13 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
+from fastapi import HTTPException
 from sqlmodel import select
 
 from qqbot.api.routes_audit import list_audit
 from qqbot.api.routes_blacklist import AddBody, add_blacklist, remove_blacklist
 from qqbot.api.routes_config import ConfigBody, ImportBody, import_config, put_config
+from qqbot.api.routes_plugins import ActiveSendBody, active_send
 from qqbot.api.routes_storage import CleanupBody, storage_cleanup
 from qqbot.framework import audit as audit_module
 from qqbot.framework.active_service import ActiveMessageService
@@ -64,10 +66,20 @@ def _audit_rows() -> list[storage_models.AuditLog]:
         )
 
 
-def _insert_audit(action: str, created_at: int, detail: str = "", target_id: str | None = None):
+def _insert_audit(
+    action: str,
+    created_at: int,
+    detail: str = "",
+    target_id: str | None = None,
+    error: str | None = None,
+):
     with storage_db.get_session() as session:
         row = storage_models.AuditLog(
-            action=action, created_at=created_at, detail=detail, target_id=target_id
+            action=action,
+            created_at=created_at,
+            detail=detail,
+            target_id=target_id,
+            error=error,
         )
         session.add(row)
         session.commit()
@@ -197,3 +209,102 @@ def test_audit_api_pagination_action_filter_and_detail_json(env):
     _insert_audit("with.detail", created_at=400, detail='{"k": 1, "中文": "值"}')
     r = asyncio.run(list_audit(action="with.detail"))
     assert r["items"][0]["detail"] == {"k": 1, "中文": "值"}
+
+
+# ---------- 失败记录：error 列（0.3.25） ----------
+
+
+def test_record_with_error_persists_reason(env):
+    asyncio.run(audit_module.record("plugin.enable", target_id="p1", error="load boom"))
+    row = _audit_rows()[-1]
+    assert (row.action, row.target_id, row.error) == ("plugin.enable", "p1", "load boom")
+
+
+def test_record_success_keeps_error_null(env):
+    """成功记录 error 必须是 NULL —— NULL 才是「成功了」，空串会让读侧多一种分支。"""
+    asyncio.run(audit_module.record("plugin.enable", target_id="p1"))
+    assert _audit_rows()[-1].error is None
+
+
+def test_long_error_is_truncated(env):
+    """异常 repr 可能带整段请求体：落库前截断，别把表撑大。"""
+    asyncio.run(audit_module.record("x", error="e" * 5000))
+    assert len(_audit_rows()[-1].error) == 2000
+
+
+def test_blacklist_duplicate_add_recorded_as_failure(env):
+    """重复添加是失败操作：既要 400，也要在审计里留下原因。"""
+    bl = Blacklist(storage_db)
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(blacklist=bl)))
+    asyncio.run(add_blacklist(AddBody(id="DUP"), request))
+    with pytest.raises(HTTPException):
+        asyncio.run(add_blacklist(AddBody(id="DUP"), request))
+
+    row = _audit_rows()[-1]
+    assert row.action == "blacklist.add" and row.target_id == "DUP"
+    assert row.error and "已在黑名单" in row.error
+
+
+def test_blacklist_remove_missing_recorded_as_failure(env):
+    bl = Blacklist(storage_db)
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(blacklist=bl)))
+    with pytest.raises(HTTPException):
+        asyncio.run(remove_blacklist("NOPE", request))
+
+    row = _audit_rows()[-1]
+    assert row.action == "blacklist.remove" and row.target_id == "NOPE"
+    assert row.error and "不在黑名单" in row.error
+
+
+def test_active_send_rejection_recorded_as_failure(env):
+    """空内容被拒也要留痕：用户点过发送，就该有一条失败记录可查。"""
+    svc = ActiveMessageService(FakeApi(), storage_db)
+    request = SimpleNamespace(
+        app=SimpleNamespace(state=SimpleNamespace(active_service=svc, rich_media=None))
+    )
+    with pytest.raises(HTTPException):
+        asyncio.run(active_send(ActiveSendBody(target_id="G1", is_group=True), request))
+
+    row = _audit_rows()[-1]
+    assert (row.action, row.scene, row.target_id) == ("active.send_group", "group", "G1")
+    assert row.error and "请填写内容" in row.error
+
+
+def test_audit_api_only_failed(env):
+    _insert_audit("a", created_at=100)
+    _insert_audit("b", created_at=200, error="炸了")
+
+    r = asyncio.run(list_audit(only_failed=True))
+    assert r["total"] == 1
+    assert r["items"][0]["action"] == "b"
+    assert r["items"][0]["error"] == "炸了"
+
+    # 不传时行为不变：全量都在，成功的 error 为 None（前端据此显示「成功」）
+    r = asyncio.run(list_audit())
+    assert r["total"] == 2
+    assert [i["error"] for i in r["items"]] == ["炸了", None]
+
+
+def test_audit_error_column_migrated_on_old_table(tmp_path):
+    """老库 audit_logs 没有 error 列：init_db 必须补上，且历史行按 NULL（成功）处理。"""
+    import sqlite3
+
+    path = tmp_path / "old.db"
+    con = sqlite3.connect(path)
+    con.execute(
+        "CREATE TABLE audit_logs (id INTEGER NOT NULL PRIMARY KEY, action VARCHAR NOT NULL, "
+        "scene VARCHAR, target_id VARCHAR, detail VARCHAR NOT NULL, created_at INTEGER NOT NULL)"
+    )
+    con.execute("INSERT INTO audit_logs (action, detail, created_at) VALUES ('old.action', '', 1)")
+    con.commit()
+    con.close()
+
+    before = storage_db._engine
+    storage_db.init_db(path)
+    try:
+        with storage_db.get_session() as session:
+            row = session.exec(select(storage_models.AuditLog)).one()
+            assert row.action == "old.action"
+            assert row.error is None, "迁移后的历史行没有失败原因 = 当年是成功的"
+    finally:
+        storage_db._engine = before

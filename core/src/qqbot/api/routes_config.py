@@ -207,6 +207,7 @@ async def put_config(body: ConfigBody) -> dict:
         data["no_prefix"] = current
     for key in list(updates):
         if key not in _KEYS:
+            await audit.record("config.update", error=f"不支持的配置项：{key}")
             raise HTTPException(status_code=400, detail=f"不支持的配置项：{key}")
     data.update(updates)
 
@@ -217,6 +218,7 @@ async def put_config(body: ConfigBody) -> dict:
         # 宁可拒绝保存，也不能把坏文件落盘：落盘后下一次启动就是整份降级、机器人掉线，
         # 而用户完全不知道是哪一步写坏的（B11）。
         log.error("序列化后的配置不是合法 TOML，已取消保存：{}", e)
+        await audit.record("config.update", error=f"配置序列化失败：{e}")
         raise HTTPException(
             status_code=500,
             detail="配置序列化失败，本次改动未写入（请把该字段的值反馈给开发者）",

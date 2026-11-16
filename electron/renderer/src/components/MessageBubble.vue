@@ -52,6 +52,24 @@ function formatSize(n) {
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
 
+/**
+ * 附件一律交给系统浏览器打开（原图 / 视频播放 / 文件下载）。
+ *
+ * 不在应用内开窗口的原因有两个：内嵌窗口对 mp4、amr 这些格式没有播放器；
+ * 打包后页面是 file://，应用内请求会带上 `Referer: file://`，QQ 的多媒体
+ * 服务见到这个头直接 400（图片裂图、点开也是 400 页）。
+ * 开发模式（vite 开发服务器）没有 preload 时才退回 window.open。
+ */
+function openMedia(url) {
+  if (!url) return;
+  const api = window.qqbot;
+  if (api && typeof api.openExternal === "function") {
+    api.openExternal(url);
+    return;
+  }
+  window.open(url, "_blank", "noopener");
+}
+
 // content 为空的媒体类消息给个占位文案：7=富媒体，8=图文卡片。
 // （8 正常情况下 sender 会记成「[图文卡片] 标题」，这里只是兜底老数据/异常路径）
 const emptyLabel = computed(() => {
@@ -83,10 +101,9 @@ function onContextMenu(e) {
           <a
             v-if="m.url && !broken.has(i)"
             :href="m.url"
-            target="_blank"
-            rel="noreferrer"
             class="thumb-link"
-            :title="m.filename || '点击查看原图'"
+            :title="m.filename || '点击用系统浏览器查看原图'"
+            @click.prevent="openMedia(m.url)"
           >
             <img :src="m.url" class="thumb" loading="lazy" @error="onImgError(i)" />
           </a>
@@ -100,7 +117,14 @@ function onContextMenu(e) {
       <div v-for="(m, i) in files" :key="`file-${i}`" class="file-row">
         <span class="file-name">{{ m.filename || "未命名文件" }}</span>
         <span v-if="m.size" class="file-size">{{ formatSize(m.size) }}</span>
-        <a v-if="m.url" :href="m.url" target="_blank" rel="noreferrer" class="file-open">打开</a>
+        <a
+          v-if="m.url"
+          :href="m.url"
+          class="file-open"
+          title="用系统浏览器打开 / 下载"
+          @click.prevent="openMedia(m.url)"
+          >打开</a
+        >
       </div>
 
       <div v-if="msg.content" class="content">{{ msg.content }}</div>

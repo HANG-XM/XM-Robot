@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from qqbot.api import auth
+from qqbot.framework import audit
 from qqbot.framework.errors import (
     ActivePermissionError,
     ActiveQuotaExceededError,
@@ -81,7 +82,13 @@ async def enable_plugin(name: str, request: Request) -> dict:
     pm = _plugin_manager(request)
     _get_plugin(pm, name)
     # enable 会重跑插件 on_load（恢复总线订阅），失败时返回 {"ok": False, "error"}
-    return await pm.enable(name)
+    result = await pm.enable(name)
+    if not result.get("ok"):
+        # 成功由 manager 记一条，失败只在这里补，避免重复
+        await audit.record(
+            "plugin.enable", target_id=name, error=str(result.get("error") or "未知错误")
+        )
+    return result
 
 
 @router.post("/api/plugins/{name}/disable")
@@ -89,7 +96,12 @@ async def disable_plugin(name: str, request: Request) -> dict:
     pm = _plugin_manager(request)
     _get_plugin(pm, name)
     # disable 会跑插件 on_unload（摘掉总线订阅），不只是翻 enabled 布尔
-    return await pm.disable(name)
+    result = await pm.disable(name)
+    if not result.get("ok"):
+        await audit.record(
+            "plugin.disable", target_id=name, error=str(result.get("error") or "未知错误")
+        )
+    return result
 
 
 @router.post("/api/plugins/{name}/reload")
@@ -98,7 +110,12 @@ async def reload_plugin(name: str, request: Request) -> dict:
     if name not in pm.plugins:
         return {"ok": False, "error": f"插件不存在：{name}"}
     # reload 内部失败回滚保留旧实例，result 为 {"ok": bool, "error": ...}
-    return await pm.reload(name)
+    result = await pm.reload(name)
+    if not result.get("ok"):
+        await audit.record(
+            "plugin.reload", target_id=name, error=str(result.get("error") or "未知错误")
+        )
+    return result
 
 
 @router.get("/api/plugins/{name}/config")
@@ -143,11 +160,26 @@ def _guess_file_type(file_path: str) -> int:
     return 1 if ext in IMAGE_EXTS else 4
 
 
+async def _audit_send_failure(body: ActiveSendBody, reason: str) -> None:
+    """主动消息发送失败时记一条审计。
+
+    成功路径由 `ActiveMessageService._record_sent` 在记账末尾记（带 scene 与
+    target），失败这里补 —— 否则「发了但没发出去」在操作记录页完全看不到。
+    """
+    await audit.record(
+        "active.send_group" if body.is_group else "active.send_c2c",
+        scene="group" if body.is_group else "c2c",
+        target_id=body.target_id,
+        error=reason,
+    )
+
+
 @router.post("/api/active/send")
 async def active_send(body: ActiveSendBody, request: Request) -> dict:
     svc = _active_service(request)
     text = (body.content or "").strip()
     if not text and not body.file_path:
+        await _audit_send_failure(body, "请填写内容或选择要发送的图片/文件")
         raise HTTPException(status_code=400, detail="请填写内容或选择要发送的图片/文件")
 
     media: dict | None = None
@@ -156,6 +188,7 @@ async def active_send(body: ActiveSendBody, request: Request) -> dict:
     if body.file_path:
         file_type = body.file_type if body.file_type is not None else _guess_file_type(body.file_path)
         if file_type not in FILE_TYPES:
+            await _audit_send_failure(body, f"file_type 只能是 {sorted(FILE_TYPES)}（1 图片 / 4 文件）")
             raise HTTPException(
                 status_code=400,
                 detail=f"file_type 只能是 {sorted(FILE_TYPES)}（1 图片 / 4 文件）",
@@ -169,6 +202,7 @@ async def active_send(body: ActiveSendBody, request: Request) -> dict:
                 file_type,
             )
         except QQBotFrameworkError as e:
+            await _audit_send_failure(body, f"上传失败：{e}")
             raise HTTPException(status_code=400, detail=str(e)) from e
         media = {"file_info": info["file_info"]}
         media_meta = {
@@ -190,13 +224,17 @@ async def active_send(body: ActiveSendBody, request: Request) -> dict:
                 media=media, media_meta=media_meta,
             )
     except ActiveQuotaExceededError as e:
+        await _audit_send_failure(body, f"超出配额：{e}")
         raise HTTPException(status_code=429, detail=str(e)) from e
     except ActivePermissionError as e:
+        await _audit_send_failure(body, f"无权限：{e}")
         raise HTTPException(status_code=403, detail=str(e)) from e
     except RuntimeError as e:
         # BotAPI 未注入（未配置凭据或客户端未就绪）：503 而非 500
+        await _audit_send_failure(body, f"核心未就绪：{e}")
         return JSONResponse(status_code=503, content={"ok": False, "error": "核心未就绪", "detail": str(e)})
     except Exception as e:  # noqa: BLE001 - 兜底：透出详细错误而非裸 500
+        await _audit_send_failure(body, f"发送失败：{e!r}")
         return JSONResponse(status_code=500, content={"ok": False, "error": f"发送失败：{e!r}"})
     return {"ok": True, "result": result}
 

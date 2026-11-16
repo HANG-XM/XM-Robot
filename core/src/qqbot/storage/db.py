@@ -28,6 +28,13 @@ _MESSAGE_MIGRATIONS: dict[str, str] = {
     "blocked": "INTEGER",
 }
 
+# 旧库缺列的轻量迁移：audit_logs 表新增列
+_AUDIT_MIGRATIONS: dict[str, str] = {
+    # 失败原因。刻意不给 DEFAULT：NULL 才是「这条操作成功了」，
+    # 给 '' 会让读侧多一种「空串也算失败」的分支。
+    "error": "TEXT",
+}
+
 
 def _ensure_message_columns(engine: Engine) -> None:
     """为旧版 messages 表补充新增列（已存在则跳过），timestamp 用当前时间回填。"""
@@ -55,6 +62,31 @@ def _ensure_message_columns(engine: Engine) -> None:
                 )
 
 
+def _ensure_audit_columns(engine: Engine) -> None:
+    """为旧版 audit_logs 表补充新增列（已存在则跳过）。
+
+    与 messages 同模式：`create_all` 不会 ALTER 已存在的表，老库要靠这里补齐。
+    """
+    from sqlalchemy.exc import OperationalError
+
+    with engine.connect() as conn:
+        existing = {
+            row[1]
+            for row in conn.execute(text("PRAGMA table_info(audit_logs)")).fetchall()
+        }
+        for column, ddl in _AUDIT_MIGRATIONS.items():
+            if column in existing:
+                continue
+            try:
+                conn.execute(text(f"ALTER TABLE audit_logs ADD COLUMN {column} {ddl}"))
+                conn.commit()
+            except OperationalError as e:
+                # 并发或异常场景：本次跳过，下次启动重试
+                logger.warning(
+                    "audit_logs 表迁移失败（列 {}），本次跳过、下次启动重试：{}", column, e
+                )
+
+
 def _ensure_indexes(engine: Engine) -> None:
     """幂等建索引：messages 表按时间 / 群聚合查询用。老库下次启动自动生效。"""
     statements = (
@@ -78,6 +110,7 @@ def init_db(path: str | Path) -> Engine:
     )
     SQLModel.metadata.create_all(_engine)
     _ensure_message_columns(_engine)
+    _ensure_audit_columns(_engine)
     _ensure_indexes(_engine)
     return _engine
 
