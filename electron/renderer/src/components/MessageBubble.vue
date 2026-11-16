@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref } from "vue";
+import { computed, onUnmounted, reactive, ref } from "vue";
 import { openCtxMenu } from "./ctxMenu";
 
 const props = defineProps({
@@ -37,7 +37,14 @@ function isImage(m) {
 }
 
 const images = computed(() => media.value.filter(isImage));
-const files = computed(() => media.value.filter((m) => !isImage(m)));
+// 语音单独走一条渲染分支：它的 content_type 是 'voice'、扩展名伪装成 .amr，
+// 被当成普通文件只会得到一个「打开后一片安静」的按钮。
+const voices = computed(() =>
+  media.value.filter((m) => String(m.content_type || "") === "voice")
+);
+const files = computed(() =>
+  media.value.filter((m) => !isImage(m) && String(m.content_type || "") !== "voice")
+);
 
 // 加载失败的缩略图单独记，避免一张挂了留下一个破图标
 const broken = ref(new Set());
@@ -69,6 +76,82 @@ function openMedia(url) {
   }
   window.open(url, "_blank", "noopener");
 }
+
+// ---------- 语音 ----------
+/**
+ * QQ 语音是 SILK v3 编码（扩展名伪装成 .amr），浏览器没有解码器。
+ * 点击时才请主进程解码（wasm 在主进程跑），拿回 WAV 用 <audio> 播。
+ *
+ * 刻意不自动解码：消息流一次可能渲染上千条，每条都跑一次 wasm 会把界面拖死；
+ * 而且绝大多数语音根本没人点。
+ */
+const voiceState = reactive({});
+
+/** 模板里高频访问，包一层避免每处都写 voiceState[m.url] || {}。 */
+function vState(m) {
+  return voiceState[m.url] || {};
+}
+
+function fmtDuration(ms) {
+  const s = Math.max(0, Number(ms) || 0) / 1000;
+  return `${s.toFixed(1)} 秒`;
+}
+
+/** contextBridge 传回来的可能是 Uint8Array，也可能退化成普通对象，都兜住。 */
+function toBytes(v) {
+  if (!v) return null;
+  if (v instanceof Uint8Array) return v;
+  if (v instanceof ArrayBuffer) return new Uint8Array(v);
+  if (v.buffer instanceof ArrayBuffer) return new Uint8Array(v.buffer);
+  if (typeof v === "object") {
+    const arr = Object.values(v);
+    return arr.length ? new Uint8Array(arr) : null;
+  }
+  return null;
+}
+
+async function playVoice(m) {
+  const url = m.url;
+  if (!url) return;
+  const cur = voiceState[url];
+  if (cur && (cur.loading || cur.wavUrl)) return; // 解码中 / 已就绪：交给 <audio> 自己控制
+
+  const api = window.qqbot;
+  if (!api || typeof api.decodeVoice !== "function") {
+    voiceState[url] = { error: "当前版本不支持语音解码" };
+    return;
+  }
+
+  voiceState[url] = { loading: true };
+  let r = null;
+  try {
+    r = await api.decodeVoice({ url });
+  } catch (err) {
+    r = { ok: false, error: String(err) };
+  }
+  if (!r || !r.ok) {
+    voiceState[url] = { error: (r && r.error) || "解码失败" };
+    return;
+  }
+
+  const bytes = toBytes(r.wav);
+  if (!bytes) {
+    voiceState[url] = { error: "解码结果为空" };
+    return;
+  }
+  const blob = new Blob([bytes], { type: "audio/wav" });
+  voiceState[url] = {
+    wavUrl: URL.createObjectURL(blob),
+    durationText: fmtDuration(r.durationMs),
+  };
+}
+
+// 消息被裁掉 / 切页时回收 Blob URL：一条语音约 100KB，积少成多会一直占着内存
+onUnmounted(() => {
+  for (const s of Object.values(voiceState)) {
+    if (s && s.wavUrl) URL.revokeObjectURL(s.wavUrl);
+  }
+});
 
 // content 为空的媒体类消息给个占位文案：7=富媒体，8=图文卡片。
 // （8 正常情况下 sender 会记成「[图文卡片] 标题」，这里只是兜底老数据/异常路径）
@@ -112,6 +195,31 @@ function onContextMenu(e) {
           <div v-else-if="!m.url" class="thumb-broken" :title="m.filename || ''">已发送 · 无预览</div>
           <div v-else class="thumb-broken">图片加载失败</div>
         </template>
+      </div>
+
+      <div v-for="(m, i) in voices" :key="`voice-${i}`" class="voice-row">
+        <button
+          v-if="!vState(m).wavUrl && !vState(m).error"
+          class="voice-btn"
+          :disabled="!!vState(m).loading"
+          :title="m.filename || 'QQ 语音'"
+          @click="playVoice(m)"
+        >
+          {{ vState(m).loading ? "解码中…" : "▶ 播放语音" }}
+        </button>
+        <audio
+          v-else-if="vState(m).wavUrl"
+          class="voice-audio"
+          :src="vState(m).wavUrl"
+          controls
+          autoplay
+        />
+        <template v-else>
+          <!-- 不给下载链接：原始字节是 SILK，下到本地一样播不了，
+               给了等于让用户再踩一次「下载后打不开」的坑 -->
+          <span class="voice-error" :title="vState(m).error">语音无法解码</span>
+        </template>
+        <span v-if="vState(m).durationText" class="voice-dur">{{ vState(m).durationText }}</span>
       </div>
 
       <div v-for="(m, i) in files" :key="`file-${i}`" class="file-row">
@@ -209,6 +317,31 @@ function onContextMenu(e) {
   color: var(--muted);
   font-size: 12px;
 }
+/* 语音：SILK 必须在主进程解码，点击前只是一个按钮，点完原地长成播放条 */
+.voice-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  margin-bottom: 4px;
+  border-radius: 8px;
+  background: var(--brand-soft);
+  max-width: 320px;
+}
+.voice-btn {
+  flex: none;
+  padding: 4px 12px;
+  border: none;
+  border-radius: 6px;
+  background: var(--brand);
+  color: #fff;
+  font-size: 13px;
+  cursor: pointer;
+}
+.voice-btn:disabled { opacity: 0.6; cursor: default; }
+.voice-audio { height: 32px; max-width: 100%; min-width: 200px; }
+.voice-dur { flex: none; color: var(--muted); font-size: 12px; }
+.voice-error { color: var(--muted); font-size: 12px; }
 .file-row {
   display: flex;
   align-items: center;

@@ -48,4 +48,10 @@ contextBridge.exposeInMainWorld("qqbot", {
    * 只接受 http/https；返回 { ok } 或 { ok:false, error }。
    */
   openExternal: (url) => ipcRenderer.invoke("open-external", url),
+  /**
+   * 把 QQ 语音（SILK）解成 WAV 给 <audio> 播。
+   * 传 { url }，返回 { ok:true, wav: Uint8Array, durationMs } 或 { ok:false, error }。
+   * 解码在主进程完成：SILK 解码器是 wasm，渲染进程在 file:// 下加载不了它。
+   */
+  decodeVoice: (payload) => ipcRenderer.invoke("voice-to-wav", payload),
 });

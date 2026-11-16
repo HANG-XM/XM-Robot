@@ -4,7 +4,7 @@
  * 与核心握手：核心启动后第一行 stdout 输出 {"port": <int>, "token": "<str>"}。
  */
 
-const { app, BrowserWindow, Tray, Menu, Notification, dialog, ipcMain, nativeImage, shell } = require("electron");
+const { app, BrowserWindow, Tray, Menu, Notification, dialog, ipcMain, nativeImage, shell, net } = require("electron");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -585,6 +585,13 @@ ipcMain.handle("open-external", async (_e, url) => {
     return { ok: false, error: String(err) };
   }
 });
+
+// ---------- 语音解码（QQ SILK → WAV） ----------
+// 实现放在 voice.js：那里不依赖 Electron，白名单这类安全边界才能单测。
+// 这里只负责把 Electron 的网络栈和 IPC 接上去。
+const { createVoiceService } = require("./voice");
+const voiceService = createVoiceService({ fetchImpl: (url, init) => net.fetch(url, init) });
+ipcMain.handle("voice-to-wav", (_e, payload) => voiceService.handle(payload));
 
 // ---------- 应用入口 ----------
 

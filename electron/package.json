@@ -1,12 +1,13 @@
 {
   "name": "qqbot-desktop",
-  "version": "0.3.25",
+  "version": "0.3.26",
   "private": true,
   "description": "QQ 机器人桌面壳（Electron + Vue3 + Naive UI）",
   "main": "main.js",
   "scripts": {
     "dev": "concurrently -k \"vite\" \"wait-on tcp:127.0.0.1:5173 && electron .\"",
     "build": "vite build",
+    "test": "node --test test/voice.test.js",
     "start": "electron .",
     "dist": "electron-builder"
   },
@@ -49,15 +50,22 @@
     "files": [
       "main.js",
       "preload.js",
+      "voice.js",
       "renderer/dist/**",
+      "node_modules/silk-wasm/**",
       "resources/tray-ok.png",
       "resources/tray-warn.png",
       "resources/tray-error.png",
       "resources/icon.ico",
       "!resources/qqbot-core/**"
+    ],
+    "asarUnpack": [
+      "node_modules/silk-wasm/lib/silk.wasm"
     ]
   },
-  "dependencies": {},
+  "dependencies": {
+    "silk-wasm": "^3.7.1"
+  },
   "devDependencies": {
     "@vitejs/plugin-vue": "^5.1.0",
     "axios": "^1.7.0",
