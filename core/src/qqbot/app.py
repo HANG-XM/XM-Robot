@@ -115,6 +115,7 @@ class QQBotApp:
             config_load_failed=self.settings.config_load_failed,
             blacklist=self.blacklist,
             rich_media=self.rich_media,
+            settings=self.settings,
         )
         init_db(self.settings.db_path)
         self.reply_manager.start()

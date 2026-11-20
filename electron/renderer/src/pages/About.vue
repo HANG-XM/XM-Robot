@@ -22,6 +22,22 @@ const uptimeText = computed(() => {
   return `${m} 分`;
 });
 
+/** 字节数 → 人类口径。 */
+function sizeText(bytes) {
+  if (!bytes) return "—";
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
+  if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${bytes} B`;
+}
+
+/** 启动时刻 → 本地时间文本。 */
+const startedAtText = computed(() => {
+  const ts = about.value?.started_at;
+  if (!ts) return "—";
+  return new Date(ts * 1000).toLocaleString("zh-CN");
+});
+
 async function load() {
   try {
     about.value = await get("/api/about");
@@ -75,10 +91,32 @@ onMounted(load);
     <n-card v-if="about" size="small" title="运行环境" class="section-gap">
       <n-descriptions label-placement="left" :column="1" bordered size="small">
         <n-descriptions-item label="核心版本">{{ about.core_version }}</n-descriptions-item>
-        <n-descriptions-item label="Python 版本">{{ about.python_version }}</n-descriptions-item>
+        <n-descriptions-item label="Python 版本">
+          {{ about.python_version }}（{{ about.python_impl || "CPython" }}）
+        </n-descriptions-item>
         <n-descriptions-item label="botpy 版本">{{ about.botpy_version }}</n-descriptions-item>
+        <n-descriptions-item label="操作系统">{{ about.os_info || "—" }}</n-descriptions-item>
         <n-descriptions-item label="当前 Bot">{{ about.sdk_bot_name || "未连接" }}</n-descriptions-item>
+        <n-descriptions-item label="启动时间">{{ startedAtText }}</n-descriptions-item>
         <n-descriptions-item label="运行时长">{{ uptimeText }}</n-descriptions-item>
+      </n-descriptions>
+    </n-card>
+
+    <n-card v-if="about" size="small" title="插件与数据" class="section-gap">
+      <n-descriptions label-placement="left" :column="1" bordered size="small">
+        <n-descriptions-item label="插件数量">
+          {{ about.plugin_count ?? 0 }} 个已加载
+          <span v-if="about.plugin_disabled > 0" class="muted-note">
+            （{{ about.plugin_disabled }} 个保持禁用）
+          </span>
+        </n-descriptions-item>
+        <n-descriptions-item label="插件目录">
+          <span class="path" :title="about.plugins_dir">{{ about.plugins_dir || "—" }}</span>
+        </n-descriptions-item>
+        <n-descriptions-item label="数据库">{{ sizeText(about.db_size) }}</n-descriptions-item>
+        <n-descriptions-item label="数据库路径">
+          <span class="path" :title="about.db_path">{{ about.db_path || "—" }}</span>
+        </n-descriptions-item>
       </n-descriptions>
     </n-card>
   </div>
@@ -86,7 +124,7 @@ onMounted(load);
 
 <style scoped>
 .about {
-  max-width: 640px;
+  max-width: 720px;
 }
 .section-gap {
   margin-top: 12px;
@@ -131,5 +169,20 @@ onMounted(load);
   padding: 3px 10px;
   border-radius: 999px;
   background: var(--brand-soft);
+}
+.muted-note {
+  color: var(--muted);
+  font-size: 12px;
+}
+/* 路径较长：截断显示，悬停 title 可看全 */
+.path {
+  display: inline-block;
+  max-width: 380px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+  font-size: 12px;
+  color: var(--muted);
 }
 </style>

@@ -1,0 +1,7 @@
+[plugin]
+name = "status_card"
+version = "0.1.0"
+description = "运行状态卡：/status 用一张可爱图片回答框架运行状态（仅 superuser 可用）"
+
+[permissions]
+require = ["reply"]

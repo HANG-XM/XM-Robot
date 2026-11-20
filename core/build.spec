@@ -32,6 +32,9 @@ a = Analysis(
         "apscheduler.triggers.interval",
         "apscheduler.triggers.date",
         "apscheduler.executors.asyncio",
+        # 插件目录不在静态分析范围内：插件代码里的 import 不会被打进来，
+        # 用到 Pillow（status_card 画状态卡）这类库必须在这里点名。
+        "PIL",
     ],
     hookspath=[],
     runtime_hooks=[],

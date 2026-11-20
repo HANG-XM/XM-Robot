@@ -98,6 +98,35 @@ class PluginManager:
             if child.is_dir() and (child / "plugin.toml").is_file():
                 await self._load_one(child)
 
+    async def load_new(self) -> dict:
+        """只加载「目录尚未进过插件管理器」的新插件（运行时手动添加插件用）。
+
+        判定按**目录路径**而不是插件名：禁用中的插件实例也留在 plugin_dirs 里，
+        它的目录必须跳过 —— 否则扫描会把禁用插件悄悄拉起来，违背「禁用即停」。
+        已经加载成功的目录也跳过：扫描是幂等的，重复点按钮不重复加载。
+        返回 {"ok": True, "loaded": [插件名], "failed": [目录名]} 供界面提示。
+        """
+        if not self.plugins_dir.is_dir():
+            return {"ok": False, "error": f"插件目录不存在：{self.plugins_dir}"}
+        known = {p.resolve() for p in self.plugin_dirs.values()}
+        loaded: list[str] = []
+        failed: list[str] = []
+        for child in sorted(self.plugins_dir.iterdir()):
+            if not (child.is_dir() and (child / "plugin.toml").is_file()):
+                continue
+            if child.resolve() in known:
+                continue
+            plugin = await self._load_one(child)
+            if plugin is None:
+                failed.append(child.name)
+            else:
+                loaded.append(plugin.name)
+        if loaded:
+            log.info("扫描加载新插件：{} 个（{}）", len(loaded), "、".join(loaded))
+        if failed:
+            log.warning("扫描加载失败：{} 个（{}）", len(failed), "、".join(failed))
+        return {"ok": True, "loaded": loaded, "failed": failed}
+
     async def _load_one(self, plugin_dir: Path) -> Plugin | None:
         # a. 加载（读 toml / 导入模块 / 注册命令）
         try:

@@ -56,18 +56,45 @@ def _botpy_version() -> str:
 
 @router.get("/api/about")
 async def about(request: Request) -> dict:
-    """关于信息：版本、Bot 名称与运行时长。"""
+    """关于信息：版本、环境、运行时长、插件与数据概况。"""
     bot_name: str | None = None
     provider = request.app.state.bot_status_provider
     if provider is not None:
         bot_name = provider().get("bot_name")
     version = _app_version()
+
+    # 插件概况：加载成功（含禁用中的实例）与禁用名单分别计
+    pm = getattr(request.app.state, "plugin_manager", None)
+    plugin_count = len(pm.plugins) if pm is not None else 0
+    plugin_disabled = len(pm.disabled_plugins) if pm is not None else 0
+    plugins_dir = str(pm.plugins_dir) if pm is not None else None
+
+    # 数据库：文件大小（不存在时为 0）
+    settings = getattr(request.app.state, "settings", None)
+    db_path = getattr(settings, "db_path", None) if settings is not None else None
+    db_size = 0
+    if db_path:
+        try:
+            db_size = os.path.getsize(db_path)
+        except OSError:
+            db_size = 0
+
+    started_at = request.app.state.started_at
     return {
         "framework_version": version,
         "core_version": version,
         "python_version": platform.python_version(),
+        "python_impl": platform.python_implementation(),
+        "os_info": f"{platform.system()} {platform.release()}",
         "botpy_version": _botpy_version(),
         "sdk_bot_name": bot_name,
-        "uptime": time.time() - request.app.state.started_at,
+        "started_at": started_at,
+        "uptime": time.time() - started_at,
+        "pid": os.getpid(),
+        "plugin_count": plugin_count,
+        "plugin_disabled": plugin_disabled,
+        "plugins_dir": plugins_dir,
+        "db_path": db_path,
+        "db_size": db_size,
         "repo_url": REPO_URL,
     }

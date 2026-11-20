@@ -89,6 +89,7 @@ def create_app(
     config_load_failed: bool = False,
     blacklist=None,
     rich_media=None,
+    settings=None,
 ) -> FastAPI:
     """创建 FastAPI 应用：全量 Bearer Token 鉴权 + 本地 CORS + WebSocket 推送。
 
@@ -119,6 +120,7 @@ def create_app(
     app.add_middleware(OriginLogMiddleware)
 
     app.state.started_at = time.time()
+    app.state.settings = settings
     app.state.bus = bus
     app.state.plugin_manager = plugin_manager
     app.state.active_service = active_service

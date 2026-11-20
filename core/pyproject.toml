@@ -18,6 +18,7 @@ dependencies = [
     "httpx",
     "apscheduler",
     "rich",
+    "pillow>=10.0",
 ]
 
 [project.scripts]

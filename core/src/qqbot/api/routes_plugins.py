@@ -77,6 +77,25 @@ async def list_plugins(request: Request) -> list[dict]:
     return _plugin_manager(request).list_plugins()
 
 
+@router.post("/api/plugins/scan")
+async def scan_plugins(request: Request) -> dict:
+    """扫描插件目录，加载运行期间新放入的插件目录（无需重启框架）。
+
+    幂等：已在管理器里的目录（含禁用中的）一律跳过；失败的目录不影响其他目录。
+    """
+    pm = _plugin_manager(request)
+    result = await pm.load_new()
+    if not result.get("ok"):
+        await audit.record("plugin.scan", error=str(result.get("error")))
+    elif result.get("loaded") or result.get("failed"):
+        await audit.record(
+            "plugin.scan",
+            target_id=",".join(result["loaded"]) or None,
+            detail={"loaded": result["loaded"], "failed": result["failed"]},
+        )
+    return result
+
+
 @router.post("/api/plugins/{name}/enable")
 async def enable_plugin(name: str, request: Request) -> dict:
     pm = _plugin_manager(request)

@@ -145,7 +145,9 @@ onMounted(() => query(1));
 <style scoped>
 .page { display: flex; flex-direction: column; height: 100%; }
 .toolbar { margin-bottom: 12px; flex: none; }
-.table { flex: 1; min-height: 0; }
+/* flex:1 的 basis 是 0%，父链高度断传时表格会被算成 0 高只剩表头 ——
+   与历史检索同款修法：放弃 flex 传递，直接给定高。 */
+.table { flex: none; height: calc(100vh - 220px); min-height: 420px; }
 /* 失败原因用告警色而不是纯红：它是「这次没做成」，不是系统崩了 */
 .err-text { color: var(--warning); }
 /* 失败行淡淡压一层底色。::v-deep 因为行是 n-data-table 内部渲染的 */

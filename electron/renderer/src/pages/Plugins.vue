@@ -1,6 +1,6 @@
 <script setup>
 import { computed, h, onMounted, ref } from "vue";
-import { NAlert, NButton, NCard, NDataTable, NModal, NInput, NSpace, NTag, useMessage } from "naive-ui";
+import { NAlert, NButton, NCard, NDataTable, NModal, NInput, NSpace, NTag, NTooltip, useMessage } from "naive-ui";
 import EmptyState from "../components/EmptyState.vue";
 import PageHeader from "../components/PageHeader.vue";
 import { usePluginsStore } from "../stores/plugins";
@@ -16,6 +16,34 @@ const disabledCount = computed(() => totalCount.value - enabledCount.value);
 const showConfig = ref(false);
 const configTarget = ref("");
 const configText = ref("");
+const scanning = ref(false);
+
+/** 扫描插件目录，加载运行期间新放入的插件目录（无需重启框架）。 */
+async function scanNew() {
+  scanning.value = true;
+  try {
+    const res = await store.scanNew();
+    if (!res?.ok) {
+      message.error(`扫描失败：${res?.error || "未知错误"}`);
+      return;
+    }
+    const loaded = res.loaded || [];
+    const failed = res.failed || [];
+    if (loaded.length === 0 && failed.length === 0) {
+      message.info("没有发现新插件");
+    } else if (loaded.length > 0 && failed.length === 0) {
+      message.success(`已加载 ${loaded.length} 个新插件：${loaded.join("、")}`);
+    } else if (loaded.length > 0) {
+      message.warning(`加载 ${loaded.length} 个，失败 ${failed.length} 个：${failed.join("、")}`);
+    } else {
+      message.error(`新插件加载失败：${failed.join("、")}（详见日志）`);
+    }
+  } catch (e) {
+    message.error(`扫描失败：${e.message}`);
+  } finally {
+    scanning.value = false;
+  }
+}
 
 const PERMISSION_TAG_TYPE = {
   reply: "info", // 蓝
@@ -122,7 +150,18 @@ onMounted(() => store.fetchAll());
 
 <template>
   <div>
-    <page-header title="插件管理" subtitle="已加载的插件，可启用 / 禁用 / 重载 / 配置" />
+    <page-header title="插件管理" subtitle="已加载的插件，可启用 / 禁用 / 重载 / 配置">
+      <template #actions>
+        <n-tooltip placement="top">
+          <template #trigger>
+            <n-button size="small" type="primary" :loading="scanning" @click="scanNew">
+              扫描新插件
+            </n-button>
+          </template>
+          把插件目录放进插件目录后点这里立即加载，无需重启框架（已加载的目录不会重复加载）
+        </n-tooltip>
+      </template>
+    </page-header>
 
     <div class="summary">
       <span class="s-item"><i class="dot all" />共 {{ totalCount }} 个插件</span>
@@ -133,7 +172,7 @@ onMounted(() => store.fetchAll());
     <n-card size="small" :content-style="{ padding: '8px' }">
       <n-data-table :columns="columns" :data="store.list" :loading="store.loading" size="small">
         <template #empty>
-          <empty-state text="还没有加载任何插件" sub="把插件放进插件目录后，核心会自动加载" />
+          <empty-state text="还没有加载任何插件" sub="把插件目录放进插件目录，再点右上角「扫描新插件」即可加载" />
         </template>
       </n-data-table>
     </n-card>

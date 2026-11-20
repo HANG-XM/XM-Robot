@@ -33,6 +33,15 @@ export const usePluginsStore = defineStore("plugins", {
       await this.fetchAll();
       return res;
     },
+    /**
+     * 扫描插件目录，加载运行期间新放入的插件（无需重启框架）。
+     * 返回 { ok, loaded: [名], failed: [目录名] }，幂等：重复点不重复加载。
+     */
+    async scanNew() {
+      const res = await post("/api/plugins/scan");
+      await this.fetchAll();
+      return res;
+    },
     async fetchConfig(name) {
       return await get(`/api/plugins/${name}/config`);
     },
