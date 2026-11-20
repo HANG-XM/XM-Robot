@@ -30,6 +30,34 @@ def _about() -> dict:
     return asyncio.run(routes_about.about(_request()))
 
 
+def test_about_endpoint_counts_plugins_with_real_manager_shape():
+    """端点级：plugin_manager 的形状必须与真实 PluginManager 一致。
+
+    0.3.27 事故：`disabled_plugins` 在 manager 上是**方法**（返回 set 快照），
+    实现方当属性用了 —— 旧测试的 pm 是 None（走不到这段）或 stub 给裸 set，
+    测试全绿、真机关于页 500。此测试钉住「方法 + 计数正确」两条。
+    """
+    from pathlib import Path
+
+    request = SimpleNamespace(
+        app=SimpleNamespace(
+            state=SimpleNamespace(
+                bot_status_provider=lambda: {"bot_name": "小梦"},
+                plugin_manager=SimpleNamespace(
+                    plugins={"a": object(), "b": object()},
+                    disabled_plugins=lambda: {"c"},  # 与真实形状对齐：可调用
+                    plugins_dir=Path("."),
+                ),
+                started_at=time.time(),
+            )
+        )
+    )
+    r = asyncio.run(routes_about.about(request))
+    assert r["plugin_count"] == 2
+    assert r["plugin_disabled"] == 1
+    assert r["sdk_bot_name"] == "小梦"
+
+
 def test_injected_version_wins(monkeypatch):
     monkeypatch.setenv(routes_about.APP_VERSION_ENV, "9.9.9")
     r = _about()

@@ -63,10 +63,12 @@ async def about(request: Request) -> dict:
         bot_name = provider().get("bot_name")
     version = _app_version()
 
-    # 插件概况：加载成功（含禁用中的实例）与禁用名单分别计
+    # 插件概况：加载成功（含禁用中的实例）与禁用名单分别计。
+    # disabled_plugins 是方法（返回 set 快照），不是属性 —— 0.3.27 当属性
+    # 用直接把关于页炸成 500，教训：stub 要长得和真的一样，不是长得能过。
     pm = getattr(request.app.state, "plugin_manager", None)
     plugin_count = len(pm.plugins) if pm is not None else 0
-    plugin_disabled = len(pm.disabled_plugins) if pm is not None else 0
+    plugin_disabled = len(pm.disabled_plugins()) if pm is not None else 0
     plugins_dir = str(pm.plugins_dir) if pm is not None else None
 
     # 数据库：文件大小（不存在时为 0）

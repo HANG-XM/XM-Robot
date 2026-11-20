@@ -159,9 +159,11 @@ def _make_ctx(framework):
 
 
 def _make_framework(bot_status, quota=None):
+    # 与真实 PluginManager 对齐：disabled_plugins 是返回 set 的方法，不是属性。
+    # 0.3.27 的 stub 给的是裸 set，实现方当属性用照样绿，真机直接 500。
     pm = SimpleNamespace(
         plugins={"a": object(), "b": object()},
-        disabled_plugins={"c"},
+        disabled_plugins=lambda: {"c"},
     )
     svc = SimpleNamespace(get_quota=lambda: quota or {"items": [{"count": 3}, {"count": 2}], "limit": 20})
     return SimpleNamespace(

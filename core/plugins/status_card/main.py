@@ -142,7 +142,7 @@ class StatusCardPlugin(Plugin):
             pm = getattr(fw, "plugin_manager", None)
             if pm is not None:
                 en = len(pm.plugins)
-                dis = len(pm.disabled_plugins)
+                dis = len(pm.disabled_plugins())
         except Exception as e:
             log.warning("读取插件列表失败：{}", e)
 
