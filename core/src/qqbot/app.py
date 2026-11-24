@@ -18,6 +18,7 @@ from qqbot.framework.dispatcher import Dispatcher
 from qqbot.framework.group_admin import GroupAdminService
 from qqbot.framework.interaction import InteractionService
 from qqbot.framework.menu_panel import MenuPanelService
+from qqbot.framework.user_info import UserInfoService
 from qqbot.framework.recall import MessageRecallService
 from qqbot.framework.reply_manager import ReplyManager
 from qqbot.framework.rich_media import RichMediaService
@@ -67,6 +68,7 @@ class QQBotApp:
         rich_media: RichMediaService | None = None,
         group_admin: GroupAdminService | None = None,
         menu_panel: MenuPanelService | None = None,
+        user_info: UserInfoService | None = None,
         recall: MessageRecallService | None = None,
         interaction: InteractionService | None = None,
         timers: TimerRegistry | None = None,
@@ -82,6 +84,7 @@ class QQBotApp:
         self.rich_media = rich_media
         self.group_admin = group_admin
         self.menu_panel = menu_panel
+        self.user_info = user_info
         self.recall = recall
         self.interaction = interaction
         self.blacklist = blacklist
@@ -190,6 +193,8 @@ class QQBotApp:
             self.group_admin.set_api(self.client.api)
         if self.menu_panel is not None:
             self.menu_panel.set_api(self.client.api)
+        if self.user_info is not None:
+            self.user_info.set_api(self.client.api)
         if self.recall is not None:
             self.recall.set_api(self.client.api)
         if self.interaction is not None:

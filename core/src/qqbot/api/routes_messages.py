@@ -10,7 +10,7 @@ from sqlalchemy import func
 from sqlmodel import select
 
 from qqbot.api import auth
-from qqbot.framework.normalizer import load_media, scene_from_event_type
+from qqbot.framework.normalizer import load_author, load_media, scene_from_event_type
 from qqbot.storage import models
 from qqbot.storage.db import get_session
 
@@ -75,6 +75,8 @@ def _message_item(r: models.Message) -> dict:
         "content": r.content,
         "message_type": r.message_type,
         "media": load_media(r.media),
+        # 作者信息（昵称/头像 dict，0.3.28 起入库；老行 None → 前端退 openid）
+        "author": load_author(r.author),
         "direction": r.direction,
         "message_scene": scene_from_event_type(r.event_type, r.group_openid),
         "blocked": bool(r.blocked),

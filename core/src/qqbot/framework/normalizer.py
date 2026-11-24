@@ -80,6 +80,35 @@ def load_media(raw: str | None) -> list[dict] | None:
     return data if isinstance(data, list) else None
 
 
+def dump_author(author: dict | None) -> str | None:
+    """author 字典 -> JSON 文本（messages.author 列）。
+
+    整个字典原样序列化（剔除 None 值），不做白名单裁剪：官方 20261116 起在
+    author 里持续加字段（member_nickname、头像…），裁剪会漏新字段。
+    无作者信息返回 None（出站消息 / 老数据同义）。
+    """
+    if not author or not isinstance(author, dict):
+        return None
+    cleaned = {k: v for k, v in author.items() if v is not None}
+    if not cleaned:
+        return None
+    return json.dumps(cleaned, ensure_ascii=False)
+
+
+def load_author(raw: str | None) -> dict | None:
+    """messages.author 列 JSON 文本 -> author 字典；读不懂就返回 None，绝不抛。
+
+    同 load_media：一条消息的作者信息坏掉，不该让整条消息渲染失败。
+    """
+    if not raw:
+        return None
+    try:
+        data = json.loads(raw)
+    except (TypeError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
 def _author_dict(message: Any, fallback_openid: str) -> dict:
     """优先取原始事件体中的 author 字典，兜底用 openid 构造。"""
     raw = getattr(message, "raw", None) or {}

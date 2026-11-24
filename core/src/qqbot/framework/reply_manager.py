@@ -1,8 +1,11 @@
 """被动回复上下文管理：msg_seq 分配、超限与过期判定。
 
-官方约束：
+官方约束（20261117 更新后）：
 - 单聊：60 分钟内同一 msg_id 最多回复 4 次，msg_seq 递增
-- 群聊：5 分钟内同一 msg_id 最多回复 5 次
+- 群聊：60 分钟内同一 msg_id 最多回复 5 次（机器人为群主/管理员时 50 次，
+  框架无法自行判定管理员身份，本地保持保守的 5 次 —— 见 _SCENE_PARAMS）
+- 群消息的 msg_id 也可用于单聊接口私聊回复发送者，与群内回复**共用**次数上限
+  （按群消息规则计）—— 本管理器按 msg_id 唯一存上下文，跨场景共用天然成立
 """
 
 import asyncio
@@ -14,10 +17,13 @@ from qqbot.logging import get_logger
 
 log = get_logger("reply")
 
-# 各场景的被动回复参数
+# 各场景的被动回复参数。
+# group.ttl：官方 20261117 由 300 秒延长至 3600 秒（群内回复与私聊回复均适用）。
+# group.max_replies：管理群可到 50，但框架判定不了机器人是否为该群管理员，
+# 保守取 5 —— 宁可早拒绝也不把必然被平台拒的请求放出去。
 _SCENE_PARAMS: dict[str, dict[str, int]] = {
     "c2c": {"max_replies": 4, "ttl": 3600},
-    "group": {"max_replies": 5, "ttl": 300},
+    "group": {"max_replies": 5, "ttl": 3600},
 }
 
 # 过期上下文清理间隔（秒）
@@ -61,7 +67,7 @@ class ReplyManager:
         `C2C_MSG_RECEIVE` / `FRIEND_ADD`）。
 
         注意：event_id 的次数与时长上限**官方未写明**，这里沿用该场景 msg_id 的口径
-        （群 5 次 / 300 秒，单聊 4 次 / 3600 秒）—— 本地计数偏保守，宁可早拒绝，
+        （群 5 次 / 3600 秒，单聊 4 次 / 3600 秒）—— 本地计数偏保守，宁可早拒绝，
         不会真的把平台允许的请求挡在本地。
         """
         existing = self._contexts.get(msg_id)

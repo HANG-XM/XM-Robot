@@ -14,6 +14,7 @@ from qqbot.framework.dispatcher import Dispatcher
 from qqbot.framework.group_admin import GroupAdminService
 from qqbot.framework.interaction import InteractionService
 from qqbot.framework.menu_panel import MenuPanelService
+from qqbot.framework.user_info import UserInfoService
 from qqbot.framework.recall import MessageRecallService
 from qqbot.framework.reply_manager import ReplyManager
 from qqbot.framework.rich_media import RichMediaService
@@ -43,6 +44,7 @@ def main() -> None:
     rich_media = RichMediaService(api=None)
     group_admin = GroupAdminService(api=None)
     menu_panel = MenuPanelService(api=None)
+    user_info = UserInfoService(api=None)
     recall = MessageRecallService(api=None)
     interaction = InteractionService(api=None)
     plugin_manager = PluginManager(plugins_dir=settings.plugins_dir)
@@ -68,6 +70,7 @@ def main() -> None:
             rich_media=rich_media,
             group_admin=group_admin,
             menu_panel=menu_panel,
+            user_info=user_info,
             recall=recall,
             interaction=interaction,
             timers=timers,

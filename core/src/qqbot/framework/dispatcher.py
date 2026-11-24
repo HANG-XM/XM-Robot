@@ -10,7 +10,12 @@ from sqlmodel import select
 from qqbot.command.parser import parse
 from qqbot.framework.bus import EventBus
 from qqbot.framework.events import EVENT_INTERACTION_CREATE
-from qqbot.framework.normalizer import EVENT_GROUP_AT, MessageEvent, dump_media
+from qqbot.framework.normalizer import (
+    EVENT_GROUP_AT,
+    MessageEvent,
+    dump_author,
+    dump_media,
+)
 from qqbot.framework.notify import publish_notify
 from qqbot.framework.reply_manager import ReplyManager
 from qqbot.framework.sender import event_scene, reply_credential
@@ -399,6 +404,9 @@ class Dispatcher:
                     # 附件落 JSON：图片/文件类消息的 content 往往是空串，
                     # 不存附件这一行在消息流里就只剩一个空气泡（见 models.Message.media）
                     media=dump_media(event.media),
+                    # 作者信息落 JSON（0.3.28 起）：昵称/头像给消息流展示用；
+                    # 入站消息都有，出站行由 sender._record_sent 显式写 None。
+                    author=dump_author(event.author),
                     direction="in",
                     timestamp=event.timestamp,
                     blocked=blocked,

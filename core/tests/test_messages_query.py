@@ -173,6 +173,8 @@ def test_recent_shape_unchanged(db):
         "content",
         "message_type",
         "media",
+        # 0.3.28：作者信息 dict（昵称/头像），老行 None → 前端退 openid
+        "author",
         "direction",
         "message_scene",
         # 0.3.24：黑名单拦截标记（True = 只入库不处理），前端据此画虚线气泡

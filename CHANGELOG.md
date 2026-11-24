@@ -4,6 +4,34 @@
 
 ---
 
+## 0.3.29
+
+**日期**：2026-11-24 　|　**定位**：新增 + 适配（官方 2026-11-16 / 11-17 两批更新落地，P0+P1+P2）
+
+### 适配（P0）
+
+- **群聊被动回复有效期 300→3600 秒**：`ReplyManager` 场景参数 TTL 上调，群内回复的时效窗与官方新上限对齐（单聊本就是 3600）。
+
+### 新增（P1）
+
+- **群聊私聊回复**：官方允许用群消息的 `msg_id` 直接单聊回复成员。`sender` 新增 `PrivateReplyEvent` 投影（scene=c2c、凭据 msg_id 不变）与 `reply_private` / `reply_private_markdown` / `reply_private_media` / `reply_private_card` 四个出口，插件侧 `ctx.reply_private_*` 同名透出；`RichMediaService.upload_and_send` 接 `event=` 形参，走私聊上传端点。ReplyManager 按 msg_id 唯一计数，跨场景共用配额天然成立。
+- **用户信息查询**：新增 `UserInfoService`（Route `GET /v2/users/{user_openid}/info`），`ctx.get_user_info(openid)` 透出；失败（超时/连接中断/平台拒绝）统一抛 `QQBotFrameworkError`，由插件自行兜底。
+
+### 适配（P2）
+
+- **消息流显示昵称与头像**：入站消息新增 `author` 列（TEXT JSON 整存官方 author 对象，不裁剪字段，NULL=老数据；迁移随 `_ensure_message_columns` 自动补）。前端气泡昵称优先级 `member_nickname → username → openid 截断`，头像双候选 `avatar_url/avatar` 18px 圆形、加载失败自动隐藏。
+- **边界说明**：`author` 只对新收到的消息生效，历史消息刷新后仍显示 openid 截断（不回填历史）。
+
+### 文档
+
+- 插件开发文档同步：被动回复表格有效期 3600、新增 5.3.3 私聊回复、5.5 author 字段与 `get_user_info`。
+
+### 测试
+
+- 新增 `test_private_reply.py`（12 例）、`test_author_column.py`（6 例），`test_messages_query.py` 期望集补 `author` 字段；全量 **527 例 Python + 15 例 Electron 全绿**。
+
+---
+
 ## 0.3.28
 
 **日期**：2026-11-20 　|　**定位**：修复（关于页 500）

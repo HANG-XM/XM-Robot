@@ -149,6 +149,84 @@ class PluginContext:
             return await self.framework.sender.reply_markdown(self.event, content, keyboard=keyboard)
         return await self.framework.sender.reply(self.event, content, keyboard=keyboard)
 
+    # ---------- 私聊回复群消息发送者（官方 20261117 新增） ----------
+
+    def _private_target_event(self) -> Any:
+        """构造「私聊回复发送者」的目标事件（仅群消息可用）。
+
+        群事件里 user_openid 本来就是发送者的 member_openid；投影把发送通道换成
+        单聊，凭据（msg_id）与 group_openid 保持原值 —— 见 sender.PrivateReplyEvent。
+        """
+        from qqbot.framework.sender import PrivateReplyEvent, event_scene
+
+        if event_scene(self.event) != "group":
+            raise RuntimeError(
+                "reply_private 系列只支持群消息事件；单聊场景请直接用 ctx.reply()"
+            )
+        return PrivateReplyEvent(self.event)
+
+    async def reply_private(self, text: str) -> Any:
+        """私聊回复群消息的发送者（文本）。
+
+        用群消息的 msg_id 作单聊发送的被动凭据 —— 有效期与次数按**群消息规则**计算，
+        且与群内回复**共用**次数上限（框架本地按同一凭据计数，天然共用）。
+        发送者须与机器人为好友关系，否则平台拒绝（错误原样抛出）。
+        """
+        self._require_reply_credential()
+        return await self.framework.sender.reply_private(self.event, text)
+
+    async def reply_private_markdown(
+        self,
+        md: str,
+        keyboard: dict | None = None,
+        force_verify: bool = False,
+    ) -> Any:
+        """私聊回复群消息的发送者（Markdown，msg_type=2）。凭据与共用规则同 reply_private。"""
+        self._require_reply_credential()
+        return await self.framework.sender.reply_private_markdown(
+            self.event, md, keyboard=keyboard, force_verify=force_verify
+        )
+
+    async def reply_private_media(self, file_path: str, file_type: int = 1) -> Any:
+        """私聊回复群消息的发送者（富媒体）。
+
+        上传走**单聊端点**（上传端点跨场景不互通），发送以群消息 msg_id 作凭据。
+        file_type: 1 图片 2 视频 3 语音 4 文件。
+        """
+        self._require_reply_credential()
+        target = self._private_target_event()
+        return await self.framework.rich_media.upload_and_send(
+            self, file_path, file_type, event=target
+        )
+
+    async def reply_private_card(
+        self,
+        title: str,
+        description: str,
+        url: str,
+        pic_url: str,
+        keyboard: dict | None = None,
+    ) -> Any:
+        """私聊回复群消息的发送者（图文卡片，msg_type=8）。凭据与共用规则同 reply_private。"""
+        self._require_reply_credential()
+        return await self.framework.sender.reply_private_card(
+            self.event, title, description, url, pic_url, keyboard=keyboard
+        )
+
+    async def get_user_info(self, user_openid: str) -> dict:
+        """获取用户基本信息（官方 20261116 新增接口，SDK 无此方法、框架自实现）。
+
+        Args:
+            user_openid: 用户 OpenID（一般取 event.user_openid / author.member_openid）。
+
+        Returns:
+            平台原始字典（昵称、头像等；字段以官方文档为准，框架不裁剪）。
+        """
+        service = getattr(self.framework, "user_info", None)
+        if service is None:
+            raise RuntimeError("UserInfoService 未注入，无法查询用户信息")
+        return await service.get_user_info(user_openid)
+
     async def reply_media(self, file_path: str, file_type: int = 1) -> Any:
         """富媒体被动回复：先上传拿 file_info，再以 msg_type=7 发送。
 

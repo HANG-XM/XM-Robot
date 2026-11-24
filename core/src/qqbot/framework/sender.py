@@ -43,6 +43,52 @@ def event_scene(event: Any) -> str:
     return "group" if getattr(event, "group_openid", None) else "c2c"
 
 
+class PrivateReplyEvent:
+    """群消息事件 → 「私聊回复发送者」的目标投影（官方 20261117 新增能力）。
+
+    群消息的 msg_id 可用于单聊发送接口（`POST /v2/users/{user_openid}/messages`），
+    私聊回复该消息的发送者（要求其与机器人为好友关系）；有效期与次数按**群消息**
+    规则计算，且与群内回复**共用**次数上限。
+
+    投影只改三件事，其余属性全部落到原事件：
+
+    - `message_scene="c2c"` → `_post` 走单聊通道、`_record_sent` 按单聊场景广播
+    - `user_openid` 不变（群事件里它本来就是发送者的 member_openid）
+    - 被动凭据 `msg_id` / `event_id` 透传 —— `ReplyManager` 按 msg_id 唯一存
+      上下文，私聊回复取 seq 消耗的就是群消息自己的计数，「共用上限」天然成立
+    - `group_openid` 透传：入库行仍能看出这条单聊是从哪个群的消息回复出来的
+    """
+
+    __slots__ = ("_event",)
+
+    def __init__(self, event: Any) -> None:
+        self._event = event
+
+    @property
+    def message_scene(self) -> str:
+        return "c2c"
+
+    @property
+    def user_openid(self) -> str | None:
+        return self._event.user_openid
+
+    @property
+    def group_openid(self) -> str | None:
+        return self._event.group_openid
+
+    @property
+    def msg_id(self) -> str:
+        return getattr(self._event, "msg_id", "") or ""
+
+    @property
+    def event_id(self) -> str:
+        return getattr(self._event, "event_id", "") or ""
+
+    def __getattr__(self, name: str) -> Any:
+        # author / raw / mentions 等其余属性直接透传原事件
+        return getattr(self._event, name)
+
+
 class MessageSender:
     """被动回复发送器。"""
 
@@ -72,6 +118,14 @@ class MessageSender:
             event, msg_seq, msg_type=msg_type, content=content, keyboard=keyboard
         )
 
+    def _markdown_payload(self, md: str, force_verify: bool) -> dict[str, Any]:
+        """构造 markdown 请求体（reply_markdown 与 reply_private_markdown 共用）。"""
+        markdown: dict[str, Any] = {"content": md}
+        if force_verify:
+            # 只在开启时传：官方默认 false，显式传 False 与不传等价，少一个字段少一处漂移
+            markdown["force_verify_image_resource"] = True
+        return markdown
+
     async def reply_markdown(
         self,
         event: MessageEvent,
@@ -90,12 +144,9 @@ class MessageSender:
         用户收到一条图裂公告时才值得开。
         """
         msg_seq = self._next_seq(event)
-        markdown: dict[str, Any] = {"content": md}
-        if force_verify:
-            # 只在开启时传：官方默认 false，显式传 False 与不传等价，少一个字段少一处漂移
-            markdown["force_verify_image_resource"] = True
         return await self._post(
-            event, msg_seq, msg_type=2, markdown=markdown, keyboard=keyboard
+            event, msg_seq, msg_type=2, markdown=self._markdown_payload(md, force_verify),
+            keyboard=keyboard,
         )
 
     async def reply_media(self, event: MessageEvent, file_info: str) -> Any:
@@ -127,6 +178,80 @@ class MessageSender:
         msg_seq = self._next_seq(event)
         return await self._post(
             event, msg_seq, msg_type=8, card=card, keyboard=keyboard
+        )
+
+    # ---------- 私聊回复群消息发送者（官方 20261117 新增） ----------
+
+    def _require_group_for_private(self, event: Any) -> None:
+        """私聊回复只对群消息有意义：凭据是群消息的 msg_id，单聊事件没有可用的群凭据。"""
+        if event_scene(event) != "group":
+            raise RuntimeError(
+                "reply_private 只支持群消息事件（凭据必须是群消息的 msg_id）；"
+                "单聊场景请直接用 ctx.reply()"
+            )
+
+    async def reply_private(
+        self,
+        event: MessageEvent,
+        content: str,
+        msg_type: int = 0,
+        keyboard: dict | None = None,
+    ) -> Any:
+        """私聊回复群消息的发送者（msg_type=0）。
+
+        用群消息的 msg_id 作为单聊发送接口的被动凭据 —— 官方 20261117：
+        有效期与次数按群消息规则计算，且**与群内回复共用次数上限**。
+        发送者必须与机器人为好友关系，否则平台拒绝（错误原样抛出，不吞）。
+        """
+        self._require_group_for_private(event)
+        msg_seq = self._next_seq(event)
+        return await self._post(
+            PrivateReplyEvent(event), msg_seq, msg_type=msg_type, content=content,
+            keyboard=keyboard,
+        )
+
+    async def reply_private_markdown(
+        self,
+        event: MessageEvent,
+        md: str,
+        keyboard: dict | None = None,
+        force_verify: bool = False,
+    ) -> Any:
+        """私聊回复群消息的发送者（msg_type=2，Markdown）。凭据与共用规则同 reply_private。"""
+        self._require_group_for_private(event)
+        msg_seq = self._next_seq(event)
+        return await self._post(
+            PrivateReplyEvent(event), msg_seq, msg_type=2,
+            markdown=self._markdown_payload(md, force_verify), keyboard=keyboard,
+        )
+
+    async def reply_private_media(self, event: MessageEvent, file_info: str) -> Any:
+        """私聊回复群消息的发送者（msg_type=7 富媒体）。
+
+        file_info 必须来自**单聊上传接口**（上传端点跨场景不互通，见 rich_media）；
+        `ctx.reply_private_media` 会自动按单聊场景上传，插件不要手拼这个值。
+        """
+        self._require_group_for_private(event)
+        msg_seq = self._next_seq(event)
+        return await self._post(
+            PrivateReplyEvent(event), msg_seq, msg_type=7, media={"file_info": file_info}
+        )
+
+    async def reply_private_card(
+        self,
+        event: MessageEvent,
+        title: str,
+        description: str,
+        url: str,
+        pic_url: str,
+        keyboard: dict | None = None,
+    ) -> Any:
+        """私聊回复群消息的发送者（msg_type=8 图文卡片）。凭据与共用规则同 reply_private。"""
+        self._require_group_for_private(event)
+        card = build_card(title, description, url, pic_url)
+        msg_seq = self._next_seq(event)
+        return await self._post(
+            PrivateReplyEvent(event), msg_seq, msg_type=8, card=card, keyboard=keyboard
         )
 
     def _next_seq(self, event: Any) -> int:
@@ -299,6 +424,9 @@ class MessageSender:
             # 但这一列必须显式出现 —— 这里的字段集合与表列被测试钉成完全相等，
             # 少写一个键就会红（那是防止 ORM 静默吞字段的唯一护栏）。
             "media": None,
+            # 入站才有作者信息；出站是机器人自己发的，昵称头像无意义，
+            # 但这一列必须显式出现 —— 字段集合与表列被测试钉成完全相等。
+            "author": None,
             "direction": "out",
             # 出站消息不存在「被黑名单拦下」这回事（拦的是入站），但列必须显式出现：
             # 这里的字段集合与表列被测试钉成完全相等，少写一个键就会红。

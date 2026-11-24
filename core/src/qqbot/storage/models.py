@@ -95,6 +95,12 @@ class Message(SQLModel, table=True):
     # 只存 content 会让这类消息在消息流里变成空气泡（0.3.22 前就是这个状态）。
     # 结构见 normalizer._media_list：content_type / url / filename / width / height / size。
     media: str | None = None
+    # 作者信息 JSON 文本，None = 老数据（0.3.28 前入库的行没有这个信息）。
+    # 存**整个 raw author 字典**而非白名单子集：官方 20261116 起字段持续增加
+    # （username / member_nickname / 头像…），裁剪会漏新字段、前端就显示不出
+    # 昵称头像；这些本来就是平台下发给机器人的数据，整存可接受。
+    # 结构与读侧见 normalizer.dump_author / load_author。
+    author: str | None = None
     # 消息方向：in = 收到的（dispatcher 写入），out = 发出的（sender 成功出口写入）。
     # 老库经 _ensure_message_columns 补列时 DEFAULT 'in' —— 现存行全部是收到的，语义正好。
     direction: str = Field(default="in")

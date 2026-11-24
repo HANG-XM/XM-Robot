@@ -16,8 +16,18 @@ const isBlocked = computed(() => props.msg.blocked === true || props.msg.blocked
 const sceneText = computed(() => (isOut.value ? "发出" : isC2c.value ? "单聊" : "群聊"));
 const nickname = computed(() => {
   if (isOut.value) return "机器人";
-  return props.msg.author?.username || props.msg.user_openid?.slice(0, 8) || "未知";
+  const a = props.msg.author || {};
+  // 群昵称（官方 20261116 下发 member_nickname）优先，其次 username，最后 openid 截断
+  return a.member_nickname || a.username || props.msg.user_openid?.slice(0, 8) || "未知";
 });
+// 头像 URL：官方字段名未在公告里写死，两个候选都试（后端整存 author dict，
+// 新字段自动带出）；没有或加载失败都退回「无头像」的原样式，不占位。
+const avatarUrl = computed(() => {
+  if (isOut.value) return "";
+  const a = props.msg.author || {};
+  return a.avatar_url || a.avatar || "";
+});
+const avatarBroken = ref(false);
 const timeText = computed(() =>
   new Date(props.msg.timestamp * 1000).toLocaleTimeString("zh-CN")
 );
@@ -173,6 +183,14 @@ function onContextMenu(e) {
   <div class="bubble-row" :class="{ out: isOut, blocked: isBlocked }" @contextmenu.prevent="onContextMenu">
     <div class="bubble" :class="{ out: isOut, blocked: isBlocked }">
       <div class="meta">
+        <img
+          v-if="avatarUrl && !avatarBroken"
+          class="avatar"
+          :src="avatarUrl"
+          alt=""
+          loading="lazy"
+          @error="avatarBroken = true"
+        />
         <span class="nick">{{ nickname }}</span>
         <span class="scene">{{ sceneText }}</span>
         <span v-if="isBlocked" class="blocked-tag" title="此人/本群在黑名单里，消息只记录不处理">已拉黑 · 未处理</span>
@@ -285,6 +303,14 @@ function onContextMenu(e) {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+/* 发送者头像：没有 URL 或加载失败时不渲染（v-if），不占位不变形 */
+.avatar {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex: none;
 }
 .scene {
   padding: 0 8px;

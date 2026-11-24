@@ -1,6 +1,6 @@
 {
   "name": "qqbot-desktop",
-  "version": "0.3.28",
+  "version": "0.3.29",
   "private": true,
   "description": "QQ 机器人桌面壳（Electron + Vue3 + Naive UI）",
   "main": "main.js",

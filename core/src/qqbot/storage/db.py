@@ -26,6 +26,9 @@ _MESSAGE_MIGRATIONS: dict[str, str] = {
     # 黑名单拦截标记。同样不给 DEFAULT：老行 NULL = 当年正常处理过，语义正好；
     # 写侧只在命中黑名单时显式写 1，SQLModel 新建行由字段默认值给 0。
     "blocked": "INTEGER",
+    # 作者信息 JSON 文本。不给 DEFAULT：老行 NULL = 入库时还没采集作者信息，
+    # 前端读到 None 就退回 openid 截断显示（与「无附件」同一语义分支）。
+    "author": "TEXT",
 }
 
 # 旧库缺列的轻量迁移：audit_logs 表新增列

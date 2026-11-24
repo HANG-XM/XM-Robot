@@ -129,13 +129,18 @@ class RichMediaService:
         """客户端就绪后注入 botpy BotAPI。"""
         self.api = api
 
-    async def upload_and_send(self, ctx: Any, file_path: str, file_type: int = 1) -> Any:
+    async def upload_and_send(
+        self, ctx: Any, file_path: str, file_type: int = 1, *, event: Any = None
+    ) -> Any:
         """上传并以 msg_type=7 被动回复发送。
 
         ctx 为 PluginContext（取事件场景与发送通道）。
         `file_path` 既可以是公网 http(s) URL，也可以是**本地路径**（走分片上传）。
+        `event`：显式指定发送用事件，缺省取 ctx.event —— 私聊回复群消息发送者
+        （`ctx.reply_private_media`）传「单聊投影事件」：上传端点跨场景不互通，
+        必须按单聊端点上传，再以群消息的 msg_id 作凭据发送。
         """
-        event = ctx.event
+        event = event if event is not None else ctx.event
         scene = "c2c" if event.message_scene == "c2c" else "group"
         target = event.user_openid if scene == "c2c" else event.group_openid
 
