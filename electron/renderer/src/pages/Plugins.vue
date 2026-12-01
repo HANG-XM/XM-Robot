@@ -1,9 +1,10 @@
 <script setup>
 import { computed, h, onMounted, ref } from "vue";
 import {
-  NAlert, NButton, NCard, NDataTable, NInput, NInputNumber, NModal, NSpace,
-  NSelect, NSwitch, NTag, NTooltip, useDialog, useMessage,
+  NAlert, NButton, NCard, NDataTable, NInput, NModal, NSpace,
+  NTag, NTooltip, useDialog, useMessage,
 } from "naive-ui";
+import ConfigRow from "../components/ConfigRow.vue";
 import EmptyState from "../components/EmptyState.vue";
 import PageHeader from "../components/PageHeader.vue";
 import { usePluginsStore } from "../stores/plugins";
@@ -48,7 +49,8 @@ const configGroups = computed(() => {
     }
     map[g].push(k);
   }
-  return order.map((name) => ({ name, keys: map[name] }));
+  const groups = order.map((name) => ({ name, keys: map[name] }));
+  return groups;
 });
 const multiGroup = computed(() => configGroups.value.length > 1);
 // 折叠状态：Set(组名)。打开配置时重置为空 = 全部展开
@@ -63,13 +65,74 @@ function toggleGroup(name) {
   }
   collapsedGroups.value = next;
 }
+
+// 悬浮工具（0.3.31）：全部折叠/展开 + ↑/↓ 组间跳转（多组时才显示）
+const isAllCollapsed = computed(
+  () => multiGroup.value && collapsedGroups.value.size >= configGroups.value.length
+);
+
+function toggleAllGroups() {
+  collapsedGroups.value = isAllCollapsed.value
+    ? new Set()
+    : new Set(configGroups.value.map((g) => g.name));
+}
+
+// 组间跳转（↑ 上一组 / ↓ 下一组）：按当前滚动位置定位所在组，再滚到相邻组
+const groupEls = {}; // 组名 -> DOM 元素（命令式用，不需要响应式）
+
+function scrollParentOf(el) {
+  let p = el.parentElement;
+  while (p) {
+    const s = getComputedStyle(p);
+    if (/(auto|scroll)/.test(s.overflowY) && p.scrollHeight > p.clientHeight) return p;
+    p = p.parentElement;
+  }
+  return null;
+}
+
+const TOOLBAR_H = 44; // sticky 工具条高度 + 余量
+
+function scrollToGroup(delta) {
+  const visible = configGroups.value
+    .map((g) => g.name)
+    .filter((n) => groupEls[n] && groupEls[n].offsetParent !== null); // display:none 的折叠组不可达
+  if (visible.length === 0) return;
+  const first = groupEls[visible[0]];
+  const container = first.closest(".n-card__content") || scrollParentOf(first);
+  if (!container) return;
+  const cTop = container.getBoundingClientRect().top;
+  const rel = (el) => el.getBoundingClientRect().top - cTop + container.scrollTop;
+  // 当前组 = 顶部吸点（scrollTop + 工具条高度）之上最近的可见组
+  let idx = 0;
+  visible.forEach((n, i) => {
+    if (rel(groupEls[n]) - TOOLBAR_H <= container.scrollTop + 2) idx = i;
+  });
+  const target = visible[Math.min(visible.length - 1, Math.max(0, idx + delta))];
+  container.scrollTo({ top: rel(groupEls[target]) - TOOLBAR_H, behavior: "smooth" });
+}
+
+// 小组聚类（0.3.31）：组内**连续**且 subgroup 相同的字段合成一个子面板（两列并行）；
+// 没写 subgroup 的字段单独成行。只在连续段聚类——被普通字段隔开的同名小组不合并。
+function clusterFields(keys) {
+  const runs = [];
+  let i = 0;
+  while (i < keys.length) {
+    const sg = configSchema.value[keys[i]]?.subgroup;
+    if (sg) {
+      const start = i;
+      while (i < keys.length && configSchema.value[keys[i]]?.subgroup === sg) i++;
+      runs.push({ name: sg, keys: keys.slice(start, i) });
+    } else {
+      runs.push({ name: null, keys: [keys[i]] });
+      i++;
+    }
+  }
+  return runs;
+}
 const extraKeys = computed(() =>
   Object.keys(configData.value).filter((k) => !schemaKeys.value.includes(k))
 );
 
-function selectOptions(key) {
-  return (configSchema.value[key]?.options || []).map((o) => ({ label: String(o), value: o }));
-}
 function defaultText(key) {
   const d = configDefaults.value[key];
   return d === undefined ? "" : String(d);
@@ -194,8 +257,9 @@ async function openConfig(row) {
   configDefaults.value = res.defaults || {};
   configSchema.value = res.schema || {};
   const keys = schemaKeys.value;
-  // 每次打开配置弹窗都重置为全部展开，避免上次的手风状态掩盖配置项
+  // 每次打开配置弹窗都重置为全部展开、滚动归零，避免上次的手风/跳转状态掩盖配置项
   collapsedGroups.value = new Set();
+  for (const n of Object.keys(groupEls)) delete groupEls[n];
   if (keys.length > 0) {
     // schema 表单：声明过的字段进表单模型；当前值缺省时回填 toml 默认值
     const model = {};
@@ -308,10 +372,33 @@ onMounted(() => store.fetchAll());
       </n-alert>
 
       <template v-if="hasSchema">
+        <!-- 悬浮工具条（多组时显示）：全部折叠/展开 + ↑/↓ 组间跳转，sticky 于弹窗滚动区顶部 -->
+        <div v-if="multiGroup" class="cfg-toolbar">
+          <button
+            type="button"
+            class="cfg-tool-btn"
+            :title="isAllCollapsed ? '全部展开' : '全部折叠'"
+            @click="toggleAllGroups"
+          >
+            {{ isAllCollapsed ? "⊞ 全部展开" : "⊟ 全部折叠" }}
+          </button>
+          <button type="button" class="cfg-tool-btn" title="跳到上一组" @click="scrollToGroup(-1)">
+            ↑ 上一组
+          </button>
+          <button type="button" class="cfg-tool-btn" title="跳到下一组" @click="scrollToGroup(1)">
+            ↓ 下一组
+          </button>
+        </div>
         <!-- 按组渲染（0.3.31）：多组时组头可点击折叠/展开（默认全展开）；
+             组内 subgroup 相同的**连续**字段合成小组面板、两列并行显示；
              单组时隐藏组头平铺，与旧版式一致 -->
         <div class="cfg-form">
-          <div v-for="g in configGroups" :key="g.name" class="cfg-group">
+          <div
+            v-for="g in configGroups"
+            :key="g.name"
+            :ref="(el) => { if (el) groupEls[g.name] = el }"
+            class="cfg-group"
+          >
             <button
               v-if="multiGroup"
               type="button"
@@ -323,54 +410,40 @@ onMounted(() => store.fetchAll());
               <span class="cfg-group-count">{{ g.keys.length }} 项</span>
             </button>
             <div v-show="!multiGroup || !collapsedGroups.has(g.name)" class="cfg-group-body">
-              <div v-for="key in g.keys" :key="key" class="cfg-row">
-            <div class="cfg-head">
-              <span class="cfg-title">{{ configSchema[key].title || key }}</span>
-              <code class="cfg-key">{{ key }}</code>
-              <span v-if="isDefault(key)" class="cfg-default-chip">默认值</span>
-            </div>
-            <n-switch
-              v-if="configSchema[key].type === 'bool'"
-              v-model:value="formModel[key]"
-              size="small"
-            />
-            <n-input-number
-              v-else-if="configSchema[key].type === 'int'"
-              v-model:value="formModel[key]"
-              :min="configSchema[key].min"
-              :max="configSchema[key].max"
-              style="width: 220px"
-            />
-            <n-input-number
-              v-else-if="configSchema[key].type === 'float'"
-              v-model:value="formModel[key]"
-              :min="configSchema[key].min"
-              :max="configSchema[key].max"
-              :step="0.1"
-              style="width: 220px"
-            />
-            <n-select
-              v-else-if="configSchema[key].type === 'select'"
-              v-model:value="formModel[key]"
-              :options="selectOptions(key)"
-              style="width: 320px"
-            />
-            <n-input
-              v-else-if="configSchema[key].type === 'text'"
-              v-model:value="formModel[key]"
-              type="textarea"
-              :rows="3"
-              :placeholder="defaultText(key)"
-            />
-            <n-input
-              v-else
-              v-model:value="formModel[key]"
-              :placeholder="defaultText(key)"
-            />
-            <div v-if="configSchema[key].description" class="cfg-desc">
-              {{ configSchema[key].description }}
-            </div>
-              </div>
+              <template v-for="run in clusterFields(g.keys)" :key="run.name ?? run.keys[0]">
+                <!-- 小组面板：两列并行 -->
+                <div v-if="run.name" class="cfg-subgroup">
+                  <div class="cfg-subgroup-title">{{ run.name }}</div>
+                  <div class="cfg-subgroup-grid">
+                    <config-row
+                      v-for="key in run.keys"
+                      :key="key"
+                      :field="configSchema[key]"
+                      :model="formModel"
+                      :k="key"
+                      :default-text="defaultText(key)"
+                      compact
+                    >
+                      <template #chip>
+                        <span v-if="isDefault(key)" class="cfg-default-chip">默认值</span>
+                      </template>
+                    </config-row>
+                  </div>
+                </div>
+                <!-- 普通字段：整行 -->
+                <config-row
+                  v-else
+                  :key="run.keys[0]"
+                  :field="configSchema[run.keys[0]]"
+                  :model="formModel"
+                  :k="run.keys[0]"
+                  :default-text="defaultText(run.keys[0])"
+                >
+                  <template #chip>
+                    <span v-if="isDefault(run.keys[0])" class="cfg-default-chip">默认值</span>
+                  </template>
+                </config-row>
+              </template>
             </div>
           </div>
         </div>
@@ -430,10 +503,64 @@ onMounted(() => store.fetchAll());
 }
 
 /* 分组（0.3.31） */
+.cfg-toolbar {
+  position: sticky;
+  top: -12px; /* 弹窗内容区自带 12px 上内边距，吸顶时贴住容器顶 */
+  z-index: 5;
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin: -12px -8px 8px 0;
+  padding: 8px 8px 4px 12px;
+  background: var(--surface, #fff);
+  border-radius: 0 0 6px 6px;
+}
+.cfg-tool-btn {
+  border: 1px solid var(--surface-soft, rgba(30, 45, 70, 0.12));
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  padding: 5px 10px;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+.cfg-tool-btn:hover {
+  color: var(--text-1);
+  border-color: var(--brand, #4098fc);
+}
 .cfg-group {
   display: flex;
   flex-direction: column;
   gap: 14px;
+  /* sticky 工具条吸顶时会盖住组头，滚动跳转落点预留出它的高度 */
+  scroll-margin-top: 44px;
+}
+
+/* 小组面板（0.3.31）：组内子分组，两列并行 */
+.cfg-subgroup {
+  border: 1px solid var(--surface-soft, rgba(30, 45, 70, 0.12));
+  border-radius: 6px;
+  padding: 10px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.cfg-subgroup-title {
+  font-weight: 600;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+.cfg-subgroup-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px 18px;
+  align-items: start;
+}
+.cfg-subgroup-grid .cfg-row {
+  min-width: 0; /* 长占位符/长 key 不把列撑爆 */
 }
 .cfg-group + .cfg-group {
   margin-top: 6px;

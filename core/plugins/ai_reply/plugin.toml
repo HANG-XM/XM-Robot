@@ -39,24 +39,28 @@ group_limit_message = """呜，鲸鲸这边收到一个坏消息：小鲸鱼现�
 # ---- 配置页表单说明（[config.schema]，0.3.30 起） ----
 # 每个字段：type（string/int/float/bool/select/text）+ title/description，
 # 数值型可加 min/max，select 需 options；group = 分组名（0.3.31 起），
-# 配置页按组聚合展示、可折叠展开，不写 group 的字段落「基础」组。
+# 配置页按组聚合展示、可折叠展开，不写 group 的字段落「基础」组；
+# subgroup = 组内小组名（0.3.31 起）：小组内**连续**字段合成面板、两列并行显示。
 # 没有 schema 的键不在表单里出现，
 # 而是落在「高级字段」JSON 区。
 
 [config.schema.base_url]
 group = "接口"
+subgroup = "服务商"
 type = "string"
 title = "接口地址"
 description = "OpenAI 兼容接口地址（不带 /chat/completions 尾巴）。换智谱/Kimi/通义只改这里。"
 
 [config.schema.model]
 group = "接口"
+subgroup = "服务商"
 type = "string"
 title = "模型名"
 description = "如 deepseek-chat、glm-4、kimi 等，以服务商文档为准。"
 
 [config.schema.api_key]
 group = "接口"
+subgroup = "连接"
 type = "string"
 title = "API Key"
 description = "服务商控制台申请；留空时插件会用一句话提示未配置，不会静默失败。"
@@ -77,6 +81,7 @@ max = 100
 
 [config.schema.timeout_seconds]
 group = "接口"
+subgroup = "连接"
 type = "int"
 title = "超时秒数"
 description = "调用模型接口的超时时间。"

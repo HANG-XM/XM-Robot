@@ -66,14 +66,15 @@ def _read_config_schema(config_table: dict, name: str) -> dict:
                 name, key, ftype, sorted(CONFIG_SCHEMA_TYPES),
             )
             continue
-        field = {k: spec[k] for k in ("title", "description", "min", "max", "options", "group") if k in spec}
+        field = {k: spec[k] for k in ("title", "description", "min", "max", "options", "group", "subgroup") if k in spec}
         field["type"] = ftype
-        # group：配置表单的分组名（0.3.31）。非法值丢掉 group 键本身（字段保留，落默认组），
-        # 不丢字段——分组写错不该让这个字段的表单一起消失。
-        if "group" in field and (not isinstance(field["group"], str) or not field["group"].strip()):
-            log.warning("插件 {} 的 config.schema.{}.group 不是非空字符串（{!r}），丢弃该分组声明，字段保留",
-                        name, key, field["group"])
-            del field["group"]
+        # group / subgroup：配置表单的分组名与组内小组名（0.3.31）。非法值丢掉该键
+        # 本身（字段保留，落默认组/散排），不丢字段——分组写错不该让这个字段的表单一起消失。
+        for dim in ("group", "subgroup"):
+            if dim in field and (not isinstance(field[dim], str) or not field[dim].strip()):
+                log.warning("插件 {} 的 config.schema.{}.{} 不是非空字符串（{!r}），丢弃该声明，字段保留",
+                            name, key, dim, field[dim])
+                del field[dim]
         if ftype == "select":
             options = field.get("options")
             if not isinstance(options, list) or not options:

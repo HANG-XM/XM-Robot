@@ -275,3 +275,31 @@ def test_bad_group_dropped_field_kept(manager, tmp_path, bad):
     out = asyncio.run(routes_plugins.get_plugin_config("cfg_g3", _request(manager)))
     assert "group" not in out["schema"]["speed"]
     assert out["schema"]["speed"]["type"] == "int"
+
+
+def test_subgroup_preserved_and_not_stored(manager, tmp_path):
+    """subgroup（组内小组）透传 schema、不进默认值、保存也不落 KV。"""
+    body = GROUP_TOML.replace(
+        '[config.schema.speed]\ntype = "int"',
+        '[config.schema.speed]\nsubgroup = "速度档"\ntype = "int"',
+    )
+    plugin = _load(manager, tmp_path, "cfg_s", body)
+    assert plugin.config_schema["speed"]["subgroup"] == "速度档"
+    assert "subgroup" not in plugin.config
+    asyncio.run(routes_plugins.put_plugin_config("cfg_s", {"speed": 5}, _request(manager)))
+    kv = KVStore("plugin_config:cfg_s", storage_db)
+    assert kv.get("config") == {"speed": 5}
+
+
+@pytest.mark.parametrize("bad", ['""', '"   "', '["a", "b"]', "3"])
+def test_bad_subgroup_dropped_field_kept(manager, tmp_path, bad):
+    """subgroup 非非空字符串 → 只丢 subgroup 声明，字段本体与 group 都保留。"""
+    body = GROUP_TOML.replace(
+        '[config.schema.speed]\ntype = "int"',
+        f'[config.schema.speed]\nsubgroup = {bad}\ntype = "int"',
+    )
+    _load(manager, tmp_path, "cfg_s2", body)
+    out = asyncio.run(routes_plugins.get_plugin_config("cfg_s2", _request(manager)))
+    assert "subgroup" not in out["schema"]["speed"]
+    assert out["schema"]["speed"]["group"] == "运行参数"
+    assert out["schema"]["speed"]["type"] == "int"
