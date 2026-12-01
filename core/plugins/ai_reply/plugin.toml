@@ -38,30 +38,37 @@ group_limit_message = """呜，鲸鲸这边收到一个坏消息：小鲸鱼现�
 
 # ---- 配置页表单说明（[config.schema]，0.3.30 起） ----
 # 每个字段：type（string/int/float/bool/select/text）+ title/description，
-# 数值型可加 min/max，select 需 options。没有 schema 的键不在表单里出现，
+# 数值型可加 min/max，select 需 options；group = 分组名（0.3.31 起），
+# 配置页按组聚合展示、可折叠展开，不写 group 的字段落「基础」组。
+# 没有 schema 的键不在表单里出现，
 # 而是落在「高级字段」JSON 区。
 
 [config.schema.base_url]
+group = "接口"
 type = "string"
 title = "接口地址"
 description = "OpenAI 兼容接口地址（不带 /chat/completions 尾巴）。换智谱/Kimi/通义只改这里。"
 
 [config.schema.model]
+group = "接口"
 type = "string"
 title = "模型名"
 description = "如 deepseek-chat、glm-4、kimi 等，以服务商文档为准。"
 
 [config.schema.api_key]
+group = "接口"
 type = "string"
 title = "API Key"
 description = "服务商控制台申请；留空时插件会用一句话提示未配置，不会静默失败。"
 
 [config.schema.system_prompt]
+group = "对话行为"
 type = "text"
 title = "系统提示词"
 description = "随消息一起发给模型的系统提示词，决定机器人的人设与口吻。"
 
 [config.schema.max_history]
+group = "对话行为"
 type = "int"
 title = "记忆条数"
 description = "每个会话最多保留多少条历史（user+assistant 合计），超出丢最旧的；0 = 不带记忆。"
@@ -69,6 +76,7 @@ min = 0
 max = 100
 
 [config.schema.timeout_seconds]
+group = "接口"
 type = "int"
 title = "超时秒数"
 description = "调用模型接口的超时时间。"
@@ -76,21 +84,25 @@ min = 5
 max = 300
 
 [config.schema.ignore_prefix]
+group = "对话行为"
 type = "string"
 title = "命令前缀补充"
 description = "主前缀以机器人设定的 command_prefix 为准，这里只是兜底。前缀开头的消息先剥前缀：是已注册命令则让路给命令系统，不是则由 AI 兜底回答。"
 
 [config.schema.reply_private]
+group = "对话行为"
 type = "bool"
 title = "私聊直接回复"
 description = "开启后单聊里任何非命令消息都当提问，无需 @。"
 
 [config.schema.sticker_dir]
+group = "表情包"
 type = "string"
 title = "表情包目录"
 description = "绝对路径。AI 回答末尾输出 [表情:标签] 时按标签挑图；目录没配或为空 = 不发。"
 
 [config.schema.sticker_prob]
+group = "表情包"
 type = "float"
 title = "表情包兜底概率"
 description = "AI 没输出表情标记时随机附图的概率，0~1；0 = 只有 AI 标记才发图。"
@@ -98,6 +110,7 @@ min = 0
 max = 1
 
 [config.schema.group_limit_message]
+group = "其他"
 type = "text"
 title = "告别语文案"
 description = "（保留备用，当前版本未使用）会话配额的告别语文案。"

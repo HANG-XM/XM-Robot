@@ -226,3 +226,52 @@ def test_get_returns_config_defaults_schema(manager, tmp_path):
     assert out["defaults"]["threshold"] == 10
     assert out["schema"]["mode"]["type"] == "select"
     assert out["config"] == out["defaults"]  # 没保存过 → 生效值就是默认值
+
+
+GROUP_TOML = '''# 分组说明
+speed = 3
+name = "机器人"
+tag = "a"
+
+[config.schema.speed]
+type = "int"
+title = "速度"
+group = "运行参数"
+
+[config.schema.name]
+type = "string"
+title = "名字"
+group = "展示"
+
+[config.schema.tag]
+type = "string"
+title = "标签"
+'''
+
+
+def test_group_preserved_in_schema(manager, tmp_path):
+    """group 声明原样透传到 schema，前端按组聚合就靠它；没写 group 的字段没有该键。"""
+    _load(manager, tmp_path, "cfg_g", GROUP_TOML)
+    out = asyncio.run(routes_plugins.get_plugin_config("cfg_g", _request(manager)))
+    assert out["schema"]["speed"]["group"] == "运行参数"
+    assert out["schema"]["name"]["group"] == "展示"
+    assert "group" not in out["schema"]["tag"]
+
+
+def test_group_not_in_defaults_or_overrides(manager, tmp_path):
+    """group 是展示元数据：不进默认值、也不该被保存进 KV 覆盖。"""
+    plugin = _load(manager, tmp_path, "cfg_g2", GROUP_TOML)
+    assert "speed" in plugin.config and "group" not in plugin.config
+    asyncio.run(routes_plugins.put_plugin_config("cfg_g2", {"speed": 9}, _request(manager)))
+    kv = KVStore("plugin_config:cfg_g2", storage_db)
+    assert kv.get("config") == {"speed": 9}
+
+
+@pytest.mark.parametrize("bad", ['""', '"   "', '["运行", "参数"]', "7"])
+def test_bad_group_dropped_field_kept(manager, tmp_path, bad):
+    """group 非非空字符串 → 只丢 group 键（字段保留，落默认组），字段本体不丢。"""
+    body = GROUP_TOML.replace('group = "运行参数"', f"group = {bad}")
+    _load(manager, tmp_path, "cfg_g3", body)
+    out = asyncio.run(routes_plugins.get_plugin_config("cfg_g3", _request(manager)))
+    assert "group" not in out["schema"]["speed"]
+    assert out["schema"]["speed"]["type"] == "int"

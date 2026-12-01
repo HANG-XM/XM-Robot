@@ -33,6 +33,36 @@ const configText = ref("");
 
 const schemaKeys = computed(() => Object.keys(configSchema.value));
 const hasSchema = computed(() => schemaKeys.value.length > 0);
+
+// 分组渲染（0.3.31）：字段 spec 里的 group 决定归属；没写 group 的进「基础」组。
+// 组顺序 = 字段在 schema 里第一次出现的顺序；只有 1 个组时平铺不套折叠面板。
+const DEFAULT_GROUP = "基础";
+const configGroups = computed(() => {
+  const order = [];
+  const map = {};
+  for (const k of schemaKeys.value) {
+    const g = configSchema.value[k]?.group || DEFAULT_GROUP;
+    if (!(g in map)) {
+      map[g] = [];
+      order.push(g);
+    }
+    map[g].push(k);
+  }
+  return order.map((name) => ({ name, keys: map[name] }));
+});
+const multiGroup = computed(() => configGroups.value.length > 1);
+// 折叠状态：Set(组名)。打开配置时重置为空 = 全部展开
+const collapsedGroups = ref(new Set());
+
+function toggleGroup(name) {
+  const next = new Set(collapsedGroups.value);
+  if (next.has(name)) {
+    next.delete(name);
+  } else {
+    next.add(name);
+  }
+  collapsedGroups.value = next;
+}
 const extraKeys = computed(() =>
   Object.keys(configData.value).filter((k) => !schemaKeys.value.includes(k))
 );
@@ -164,6 +194,8 @@ async function openConfig(row) {
   configDefaults.value = res.defaults || {};
   configSchema.value = res.schema || {};
   const keys = schemaKeys.value;
+  // 每次打开配置弹窗都重置为全部展开，避免上次的手风状态掩盖配置项
+  collapsedGroups.value = new Set();
   if (keys.length > 0) {
     // schema 表单：声明过的字段进表单模型；当前值缺省时回填 toml 默认值
     const model = {};
@@ -276,8 +308,22 @@ onMounted(() => store.fetchAll());
       </n-alert>
 
       <template v-if="hasSchema">
+        <!-- 按组渲染（0.3.31）：多组时组头可点击折叠/展开（默认全展开）；
+             单组时隐藏组头平铺，与旧版式一致 -->
         <div class="cfg-form">
-          <div v-for="key in schemaKeys" :key="key" class="cfg-row">
+          <div v-for="g in configGroups" :key="g.name" class="cfg-group">
+            <button
+              v-if="multiGroup"
+              type="button"
+              class="cfg-group-head"
+              @click="toggleGroup(g.name)"
+            >
+              <i class="cfg-group-arrow" :class="{ open: !collapsedGroups.has(g.name) }" />
+              <span class="cfg-group-name">{{ g.name }}</span>
+              <span class="cfg-group-count">{{ g.keys.length }} 项</span>
+            </button>
+            <div v-show="!multiGroup || !collapsedGroups.has(g.name)" class="cfg-group-body">
+              <div v-for="key in g.keys" :key="key" class="cfg-row">
             <div class="cfg-head">
               <span class="cfg-title">{{ configSchema[key].title || key }}</span>
               <code class="cfg-key">{{ key }}</code>
@@ -323,6 +369,8 @@ onMounted(() => store.fetchAll());
             />
             <div v-if="configSchema[key].description" class="cfg-desc">
               {{ configSchema[key].description }}
+            </div>
+              </div>
             </div>
           </div>
         </div>
@@ -379,6 +427,48 @@ onMounted(() => store.fetchAll());
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+
+/* 分组（0.3.31） */
+.cfg-group {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.cfg-group + .cfg-group {
+  margin-top: 6px;
+}
+.cfg-group-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0;
+  border: none;
+  background: none;
+  cursor: pointer;
+  font: inherit;
+  color: var(--text-1);
+  text-align: left;
+}
+.cfg-group-arrow {
+  width: 7px;
+  height: 7px;
+  border-right: 1.5px solid var(--muted-2);
+  border-bottom: 1.5px solid var(--muted-2);
+  transform: rotate(-45deg);
+  flex: none;
+  transition: transform 0.15s ease;
+}
+.cfg-group-arrow.open {
+  transform: rotate(45deg);
+}
+.cfg-group-name {
+  font-weight: 600;
+  font-size: 13px;
+}
+.cfg-group-count {
+  font-size: 11.5px;
+  color: var(--muted-2);
 }
 .cfg-row {
   display: flex;
