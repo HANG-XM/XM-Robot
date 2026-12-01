@@ -37,6 +37,50 @@ log = get_logger("plugin.loader")
 # 插件模块在 sys.modules 中的前缀（子模块形如 qqbot_plugin_x.helper）
 _MODULE_PREFIX = "qqbot_plugin_"
 
+# [config.schema] 每个字段允许的 type（配置表单渲染 + PUT 类型校验共用）
+CONFIG_SCHEMA_TYPES = {"string", "int", "float", "bool", "select", "text"}
+
+
+def _read_config_schema(config_table: dict, name: str) -> dict:
+    """从 plugin.toml 的 [config.schema] 读配置字段说明，逐字段校验。
+
+    校验失败的**单个字段**丢弃并记 warning（不整段丢弃、不静默吞）——
+    开发者写错一个字段不该让其余字段的表单一起消失。
+    """
+    raw = config_table.get("schema")
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        log.warning("插件 {} 的 [config.schema] 不是表（{}），整个忽略，配置页回退 JSON 模式",
+                    name, type(raw).__name__)
+        return {}
+    schema: dict = {}
+    for key, spec in raw.items():
+        if not isinstance(spec, dict):
+            log.warning("插件 {} 的 config.schema.{} 不是表（{}），该字段丢弃", name, key, type(spec).__name__)
+            continue
+        ftype = spec.get("type")
+        if ftype not in CONFIG_SCHEMA_TYPES:
+            log.warning(
+                "插件 {} 的 config.schema.{}.type = {!r} 不在 {} 里，该字段丢弃",
+                name, key, ftype, sorted(CONFIG_SCHEMA_TYPES),
+            )
+            continue
+        field = {k: spec[k] for k in ("title", "description", "min", "max", "options") if k in spec}
+        field["type"] = ftype
+        if ftype == "select":
+            options = field.get("options")
+            if not isinstance(options, list) or not options:
+                log.warning(
+                    "插件 {} 的 config.schema.{} 是 select 但 options 缺失/为空，该字段丢弃",
+                    name, key,
+                )
+                continue
+        if "min" in field and ftype not in ("int", "float"):
+            log.warning("插件 {} 的 config.schema.{}.min 只有数值型用得上（已保留，不校验）", name, key)
+        schema[key] = field
+    return schema
+
 
 class _FreshSourceLoader(importlib.machinery.SourceFileLoader):
     """插件源码加载器：每次都从 .py 现编译，**不读、不写 __pycache__**。
@@ -100,7 +144,12 @@ def load_plugin(
     name = meta.get("name") or plugin_dir.name
     # 权限声明在 [permissions] 段：require = [...]
     permissions = list(data.get("permissions", {}).get("require") or [])
-    config_defaults = dict(data.get("config", {}))
+    # [config] 是默认值；其中 "schema" 是保留键（配置字段说明），不算配置项本身
+    config_table = dict(data.get("config", {}))
+    config_schema = _read_config_schema(config_table, name)
+    config_defaults = {k: v for k, v in config_table.items() if k != "schema"}
+    if "schema" in data.get("config", {}):
+        log.info("插件 {} 使用 [config.schema] 配置表单（{} 个字段）", name, len(config_schema))
 
     module = _load_module(name, main_path)
     plugin_cls = _find_plugin_class(module, name, meta.get("class"))
@@ -111,6 +160,7 @@ def load_plugin(
     instance.description = meta.get("description", "")
     instance.permissions = permissions
     instance.config = config_defaults
+    instance.config_schema = config_schema
     instance.plugin_dir = plugin_dir  # type: ignore[attr-defined]
 
     commands = _register_commands(instance, name, registry)

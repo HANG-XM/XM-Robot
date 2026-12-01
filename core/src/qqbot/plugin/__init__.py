@@ -55,7 +55,7 @@ class Plugin:
     - on_unload()：插件卸载/热重载前调用
 
     元数据由 loader 从 plugin.toml 读取后填充：name/version/description/
-    permissions/config；events 由 loader 扫描 `@on_event` 后填充。
+    permissions/config/config_schema；events 由 loader 扫描 `@on_event` 后填充。
     """
 
     name: str = ""
@@ -65,6 +65,8 @@ class Plugin:
     commands: list[str] = []
     events: list[str] = []
     config: dict = {}
+    # plugin.toml [config.schema]：配置页表单说明（loader 填充；插件一般不读）
+    config_schema: dict = {}
 
     async def on_load(self, framework) -> None:
         """插件加载完成钩子（框架组件经 framework 访问）。"""

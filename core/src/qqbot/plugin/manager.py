@@ -56,6 +56,7 @@ class PluginManager:
         self.plugin_dirs: dict[str, Path] = {}
         # 插件名 -> plugin.toml [config] 默认值（KV 合并前的基线）
         self._config_defaults: dict[str, dict] = {}
+        self._config_schema: dict[str, dict] = {}
         # 持久化的禁用名单（load_all 时从 KV 读入；enable/disable 时写回）
         self._disabled: set[str] = set()
         self._kv = KVStore(KV_NAMESPACE, storage_db)
@@ -138,6 +139,7 @@ class PluginManager:
 
         # b. 合并配置（KV 覆盖 toml 默认）——必须在 on_load 之前，插件 on_load 里要读 self.config
         self._config_defaults[plugin.name] = dict(plugin.config or {})
+        self._config_schema[plugin.name] = dict(getattr(plugin, "config_schema", {}) or {})
         self._apply_kv_config(plugin)
 
         # c. 上次退出前是禁用状态：不跑 on_load（因此也不跑 on_unload —— 成对原则，
@@ -160,6 +162,7 @@ class PluginManager:
             await plugin.on_load(self.framework)
         except Exception:
             self._config_defaults.pop(plugin.name, None)
+            self._config_schema.pop(plugin.name, None)
             self.command_registry.unregister_plugin(plugin.name)
             if timers is not None:
                 timers.cancel_plugin(plugin.name)  # on_load 半路注册的定时器一并回滚
@@ -210,6 +213,7 @@ class PluginManager:
         self._enabled.clear()
         self.plugin_dirs.clear()
         self._config_defaults.clear()
+        self._config_schema.clear()
 
     # ---------- 事件订阅 ----------
 
@@ -275,6 +279,13 @@ class PluginManager:
         plugin = self.plugins.get(name)
         if plugin is not None:
             self._apply_kv_config(plugin)
+
+    def config_meta(self, name: str) -> dict:
+        """配置页展示用的元数据：toml 默认值 + schema 字段说明（均为快照拷贝）。"""
+        return {
+            "defaults": dict(self._config_defaults.get(name) or {}),
+            "schema": dict(self._config_schema.get(name) or {}),
+        }
 
     # ---------- 启停 ----------
 
@@ -379,6 +390,7 @@ class PluginManager:
 
         new_name = new_plugin.name
         self._config_defaults[new_name] = dict(new_plugin.config or {})
+        self._config_schema[new_name] = dict(getattr(new_plugin, "config_schema", {}) or {})
         self._apply_kv_config(new_plugin)
 
         # b. on_load 失败：注销新命令/事件、恢复旧命令与旧模块，保留旧实例
@@ -412,6 +424,7 @@ class PluginManager:
             self.plugin_dirs.pop(name, None)
             self._enabled.pop(name, None)
             self._config_defaults.pop(name, None)
+            self._config_schema.pop(name, None)
             if name in self._disabled:
                 # 改名后禁用状态必须跟着走：否则重启时按旧名比对名单 → 新名被当成启用
                 self._disabled.discard(name)

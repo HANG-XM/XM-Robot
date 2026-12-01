@@ -3,7 +3,7 @@
  */
 
 import { defineStore } from "pinia";
-import { get, post, put } from "../api/client";
+import { del, get, post, put } from "../api/client";
 
 export const usePluginsStore = defineStore("plugins", {
   state: () => ({
@@ -47,6 +47,10 @@ export const usePluginsStore = defineStore("plugins", {
     },
     async saveConfig(name, config) {
       await put(`/api/plugins/${name}/config`, config);
+    },
+    /** 恢复默认：清掉 KV 里的差异覆盖，配置回退 plugin.toml 默认值。 */
+    async resetConfig(name) {
+      await del(`/api/plugins/${name}/config`);
     },
   },
 });

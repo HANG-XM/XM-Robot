@@ -139,20 +139,83 @@ async def reload_plugin(name: str, request: Request) -> dict:
 
 @router.get("/api/plugins/{name}/config")
 async def get_plugin_config(name: str, request: Request) -> dict:
-    """读取插件配置：KV 覆盖值优先，缺省回退到 plugin.toml 的 [config]。"""
+    """读取插件配置三件套：当前生效值（KV 覆盖后）+ toml 默认值 + schema 字段说明。"""
     pm = _plugin_manager(request)
     plugin = _get_plugin(pm, name)
-    kv = KVStore(f"plugin_config:{name}", storage_db)
-    return kv.get("config", default=plugin.config or {})
+    meta = pm.config_meta(name)
+    return {
+        "config": dict(plugin.config or {}),
+        "defaults": meta["defaults"],
+        "schema": meta["schema"],
+    }
+
+
+def _validate_by_schema(body: dict[str, Any], schema: dict) -> str | None:
+    """按 [config.schema] 校验提交值的类型/范围。只校验 schema 里声明的字段，
+    未声明的键放行（开发者没写说明 ≠ 用户不能配）。返回错误文案或 None。"""
+    for key, spec in schema.items():
+        if key not in body:
+            continue
+        value = body[key]
+        ftype = spec.get("type")
+        bad = None
+        if ftype == "int":
+            if isinstance(value, bool) or not isinstance(value, int):
+                bad = "整数"
+        elif ftype == "float":
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                bad = "数字"
+        elif ftype == "bool":
+            if not isinstance(value, bool):
+                bad = "布尔值"
+        elif ftype in ("string", "text"):
+            if not isinstance(value, str):
+                bad = "文本"
+        elif ftype == "select":
+            if value not in (spec.get("options") or []):
+                return f"「{key}」的值不在可选项 {spec.get('options')} 里"
+        if bad is not None:
+            return f"「{key}」需要{bad}，实际是 {type(value).__name__}：{value!r}"
+        if ftype in ("int", "float"):
+            lo, hi = spec.get("min"), spec.get("max")
+            if (lo is not None and value < lo) or (hi is not None and value > hi):
+                return f"「{key}」超出范围 [{lo if lo is not None else '-∞'}, {hi if hi is not None else '+∞'}]：{value}"
+    return None
 
 
 @router.put("/api/plugins/{name}/config")
 async def put_plugin_config(name: str, body: dict[str, Any], request: Request) -> dict:
+    """保存插件配置 —— **差异覆盖**语义。
+
+    提交值与 plugin.toml 当前默认值逐键比对，只把**不同**的键写进 KV：
+    未被用户改过的键不落库，开发者新版本改默认值时自动跟随升级。
+    （旧行为是整份快照落库，默认值一经保存就被锁死 —— 0.3.30 起改为差异。）
+    """
+    pm = _plugin_manager(request)
+    _get_plugin(pm, name)
+    schema = pm.config_meta(name)["schema"]
+    error = _validate_by_schema(body, schema)
+    if error is not None:
+        raise HTTPException(status_code=400, detail=error)
+    defaults = pm.config_meta(name)["defaults"]
+    overrides = {
+        k: v for k, v in body.items()
+        if k not in defaults or type(defaults[k]) is not type(v) or defaults[k] != v
+    }
+    kv = KVStore(f"plugin_config:{name}", storage_db)
+    kv.set("config", overrides)
+    # 重新合并 KV 到运行中的插件实例，保存即生效（无需手动重载）
+    pm.refresh_plugin_config(name)
+    return {"ok": True, "overrides": sorted(overrides)}
+
+
+@router.delete("/api/plugins/{name}/config")
+async def reset_plugin_config(name: str, request: Request) -> dict:
+    """恢复默认：清掉 KV 里的覆盖，配置回退到 plugin.toml 的 [config] 默认值。"""
     pm = _plugin_manager(request)
     _get_plugin(pm, name)
     kv = KVStore(f"plugin_config:{name}", storage_db)
-    kv.set("config", body)
-    # 重新合并 KV 到运行中的插件实例，保存即生效（无需手动重载）
+    kv.delete("config")
     pm.refresh_plugin_config(name)
     return {"ok": True}
 
