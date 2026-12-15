@@ -1,17 +1,9 @@
 <script setup>
-import { computed, onMounted, ref, watchEffect } from "vue";
-import { darkTheme, NAlert, NButton, NConfigProvider, NDialogProvider, NLayout, NLayoutSider, NLayoutContent, NMessageProvider, dateZhCN, zhCN } from "naive-ui";
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watchEffect } from "vue";
+import { darkTheme, NAlert, NButton, NConfigProvider, NDialogProvider, NLayout, NLayoutContent, NLayoutSider, NMessageProvider, NTooltip, dateZhCN, zhCN } from "naive-ui";
 import NotifyBridge from "./components/NotifyBridge.vue";
 import SideBar from "./components/SideBar.vue";
-import Dashboard from "./pages/Dashboard.vue";
-import Messages from "./pages/Messages.vue";
-import Audit from "./pages/Audit.vue";
-import Plugins from "./pages/Plugins.vue";
-import Logs from "./pages/Logs.vue";
-import Active from "./pages/Active.vue";
-import Settings from "./pages/Settings.vue";
-import Setup from "./pages/Setup.vue";
-import About from "./pages/About.vue";
+import AppIcon from "./components/AppIcon.vue";
 import { get } from "./api/client";
 import { connectWs } from "./api/ws";
 import { cssVarsFor, overridesFor } from "./theme";
@@ -19,27 +11,59 @@ import { useBotStore } from "./stores/bot";
 import { useMessagesStore } from "./stores/messages";
 import { useLogsStore } from "./stores/logs";
 
-const pages = { dashboard: Dashboard, messages: Messages, audit: Audit, plugins: Plugins, logs: Logs, active: Active, settings: Settings, setup: Setup, about: About };
-const currentPage = ref("dashboard");
+// 页面按需加载：首屏只下载仪表盘，消息流、配置表单等不阻塞启动。
+const pages = {
+  dashboard: defineAsyncComponent(() => import("./pages/Dashboard.vue")),
+  messages: defineAsyncComponent(() => import("./pages/Messages.vue")),
+  audit: defineAsyncComponent(() => import("./pages/Audit.vue")),
+  plugins: defineAsyncComponent(() => import("./pages/Plugins.vue")),
+  logs: defineAsyncComponent(() => import("./pages/Logs.vue")),
+  active: defineAsyncComponent(() => import("./pages/Active.vue")),
+  settings: defineAsyncComponent(() => import("./pages/Settings.vue")),
+  setup: defineAsyncComponent(() => import("./pages/Setup.vue")),
+  about: defineAsyncComponent(() => import("./pages/About.vue")),
+};
 
-// 主题：dark / light / auto（跟随系统），存 localStorage
+const pageMeta = {
+  dashboard: { label: "仪表盘", hint: "运行概览" },
+  messages: { label: "消息流", hint: "消息监控" },
+  audit: { label: "操作记录", hint: "安全审计" },
+  plugins: { label: "插件管理", hint: "扩展管理" },
+  logs: { label: "运行日志", hint: "诊断与排错" },
+  active: { label: "主动消息", hint: "消息触达" },
+  settings: { label: "设置", hint: "框架配置" },
+  setup: { label: "初始设置", hint: "快速开始" },
+  about: { label: "关于", hint: "版本与诊断" },
+};
+
+const currentPage = ref("dashboard");
+const currentMeta = computed(() => pageMeta[currentPage.value] || pageMeta.dashboard);
+const compactSidebar = ref(false);
+const manualExpanded = ref(false);
+const narrow = ref(false);
+const sidebarCompact = computed(() => (narrow.value ? !manualExpanded.value : compactSidebar.value));
+function toggleSidebar() {
+  if (narrow.value) manualExpanded.value = !manualExpanded.value;
+  else compactSidebar.value = !compactSidebar.value;
+}
+const media = window.matchMedia("(max-width: 1080px)");
+const syncNarrow = () => (narrow.value = media.matches);
+media.addEventListener("change", syncNarrow);
+syncNarrow();
+
 const themeMode = ref(localStorage.getItem("theme") || "auto");
 const systemDark = ref(window.matchMedia("(prefers-color-scheme: dark)").matches);
-window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", (e) => {
-  systemDark.value = e.matches;
-});
-const isDark = computed(
-  () => themeMode.value === "dark" || (themeMode.value === "auto" && systemDark.value)
-);
+const colorSchemeMedia = window.matchMedia("(prefers-color-scheme: dark)");
+const onColorScheme = (event) => (systemDark.value = event.matches);
+colorSchemeMedia.addEventListener("change", onColorScheme);
+const isDark = computed(() => themeMode.value === "dark" || (themeMode.value === "auto" && systemDark.value));
 const theme = computed(() => (isDark.value ? darkTheme : null));
 const themeOverrides = computed(() => overridesFor(isDark.value));
 
-// 把主色与语义色暴露成 CSS 变量：SVG 描边、自定义 scoped 样式无法读 naive-ui token
 watchEffect(() => {
   const vars = cssVarsFor(isDark.value);
-  for (const [k, v] of Object.entries(vars)) {
-    document.documentElement.style.setProperty(k, v);
-  }
+  document.documentElement.dataset.theme = isDark.value ? "dark" : "light";
+  for (const [key, value] of Object.entries(vars)) document.documentElement.style.setProperty(key, value);
 });
 
 function setTheme(mode) {
@@ -47,68 +71,76 @@ function setTheme(mode) {
   localStorage.setItem("theme", mode);
 }
 
-// 核心未就绪时的错误文案；非空则界面顶部显示错误条
+function cycleTheme() {
+  setTheme(isDark.value ? "light" : "dark");
+}
+
+const themeLabel = computed(() => (isDark.value ? "切换到浅色模式" : "切换到深色模式"));
 const coreError = ref("");
-// WS 连接与首次引导判定只做一次（「重试」会再次调用 boot）
+const coreErrorDetail = ref("");
+const booting = ref(false);
 let booted = false;
+let eventsConn = null;
+let logsConn = null;
 
 const bot = useBotStore();
 const messagesStore = useMessagesStore();
 const logsStore = useLogsStore();
+const coreStatus = computed(() => {
+  if (coreError.value) return "offline";
+  return bot.coreReady ? "online" : "offline";
+});
+const coreStatusText = computed(() => {
+  if (coreError.value) return "核心未连接";
+  return bot.coreReady ? "核心已连接" : "正在连接核心";
+});
 
-// 应用级常驻 WebSocket：/ws/events 与 /ws/logs 随 App 生命周期存在，
-// 页面切换不断开（消息/日志由 store 供所有页面消费，离开页面不再丢失）
-let eventsConn = null;
-let logsConn = null;
-
-/** 核心握手 + 首屏初始化。核心未就绪时置 coreError 并提前返回，由错误条上的「重试」再次调用。 */
 async function boot() {
+  if (booting.value) return;
+  booting.value = true;
   coreError.value = "";
+  coreErrorDetail.value = "";
   try {
     await bot.init();
-  } catch (e) {
-    // 核心未就绪：不继续往下走 —— 连 WS 只会反复失败，界面也只会更乱
-    coreError.value = e?.message || String(e);
+  } catch (error) {
+    coreError.value = error?.message || String(error);
+    coreErrorDetail.value = error?.response?.data?.detail || "";
     return;
+  } finally {
+    booting.value = false;
   }
-  if (booted) return; // WS 与首次引导判定只做一次
+  if (booted) return;
   booted = true;
-  // 先回填历史再连 WS：增量与回填不交错
+
   try {
     await messagesStore.fetchRecent();
   } catch {
-    // 核心暂不可达或无历史：跳过回填
+    // 核心刚启动时历史库可能尚未就绪，WS 会继续接收增量。
   }
   eventsConn = connectWs("/ws/events", (msg) => {
-    // message.blocked = 命中黑名单、只入库不处理的消息。它与 message.received 走
-    // 两条主题（插件订阅前者永远收不到黑名单消息），但前端要把两者都铺进消息流，
-    // 否则黑名单用户刷屏时界面一片死寂，看不出「被拦了」还是「机器人挂了」。
-    if (
-      msg.type === "message.received" ||
-      msg.type === "message.sent" ||
-      msg.type === "message.blocked"
-    )
-      messagesStore.addFromWs(msg.data);
+    if (["message.received", "message.sent", "message.blocked"].includes(msg.type)) messagesStore.addFromWs(msg.data);
     if (msg.type === "notify") window.qqbot.sendNotify(msg.data);
   });
   logsConn = connectWs("/ws/logs", (msg) => {
     if (msg.type === "log.record") logsStore.add(msg.data);
   });
-  // 核心退出时日志序号空间随之重置，前端必须同步归零，
-  // 否则新核心的日志（seq 从 1 重新开始）会被去重逻辑整体丢弃
-  window.qqbot.onCoreExit(() => {
-    logsStore.resetSeq();
-  });
-  // 首次运行引导：核心侧无配置文件时强制进入引导页
+  window.qqbot.onCoreExit(() => logsStore.resetSeq());
+
   try {
     const cfg = await get("/api/config");
     if (!cfg.config_exists) currentPage.value = "setup";
   } catch {
-    // 核心暂不可达：保持默认页
+    // 配置读取失败时保留当前页，错误由核心状态区统一提示。
   }
 }
 
 onMounted(boot);
+onBeforeUnmount(() => {
+  media.removeEventListener("change", syncNarrow);
+  colorSchemeMedia.removeEventListener("change", onColorScheme);
+  eventsConn?.close?.();
+  logsConn?.close?.();
+});
 </script>
 
 <template>
@@ -116,36 +148,104 @@ onMounted(boot);
     <n-message-provider>
       <NotifyBridge />
       <n-dialog-provider>
-        <n-layout has-sider style="height: 100vh">
-          <n-layout-sider :width="228" :native-scrollbar="false">
-            <SideBar v-model:page="currentPage" />
-          </n-layout-sider>
-          <n-layout-content content-style="padding: 16px 20px 28px" :native-scrollbar="false">
-            <div class="page-shell">
-              <n-alert v-if="coreError" type="error" title="核心未就绪" style="margin-bottom: 16px">
-                {{ coreError }}。请检查托盘图标状态，或到「关于」页打开数据目录查看 core 日志。
-                <template #action>
-                  <n-button size="small" @click="boot">重试</n-button>
-                </template>
-              </n-alert>
-              <component
-                :is="pages[currentPage]"
-                :theme-mode="themeMode"
-                @set-theme="setTheme"
-                @setup-done="currentPage = 'dashboard'"
-              />
-            </div>
-          </n-layout-content>
-        </n-layout>
+        <div class="app-frame" :class="{ narrow, 'sidebar-compact': sidebarCompact }">
+          <div class="app-sidebar" :class="{ compact: sidebarCompact }">
+            <SideBar
+              v-model:page="currentPage"
+              :compact="sidebarCompact"
+              @toggle-compact="toggleSidebar"
+            />
+          </div>
+
+          <n-layout class="app-main">
+            <header class="app-topbar">
+              <div class="topbar-context">
+                <span>工作台</span>
+                <AppIcon name="chevron" :size="13" />
+                <strong>{{ currentMeta.label }}</strong>
+                <span class="context-hint">{{ currentMeta.hint }}</span>
+              </div>
+              <div class="topbar-actions">
+                <div class="core-pill" :class="coreStatus" role="status" aria-live="polite">
+                  <span class="status-dot" />
+                  <span>{{ coreStatusText }}</span>
+                </div>
+                <n-tooltip placement="bottom">
+                  <template #trigger>
+                    <button type="button" class="icon-button" :aria-label="themeLabel" :title="themeLabel" @click="cycleTheme">
+                      <AppIcon :name="isDark ? 'sun' : 'moon'" :size="18" />
+                    </button>
+                  </template>
+                  {{ themeLabel }}
+                </n-tooltip>
+              </div>
+            </header>
+
+            <n-layout-content class="app-content">
+              <main class="page-shell">
+                <n-alert v-if="coreError" type="error" title="暂时无法连接核心" class="page-notice core-error">
+                  <div class="error-copy">{{ coreError }}</div>
+                  <div v-if="coreErrorDetail" class="error-detail">{{ coreErrorDetail }}</div>
+                  <div class="error-tip">请确认框架未被安全软件拦截，或到「关于」页打开数据目录查看 core 日志。</div>
+                  <template #action>
+                    <n-button size="small" :loading="booting" @click="boot">重新连接</n-button>
+                  </template>
+                </n-alert>
+
+                <transition name="page" mode="out-in">
+                  <component
+                    :is="pages[currentPage]"
+                    :key="currentPage"
+                    :theme-mode="themeMode"
+                    @set-theme="setTheme"
+                    @navigate="currentPage = $event"
+                    @setup-done="currentPage = 'dashboard'"
+                  />
+                </transition>
+              </main>
+            </n-layout-content>
+          </n-layout>
+        </div>
       </n-dialog-provider>
     </n-message-provider>
   </n-config-provider>
 </template>
 
-<!-- 全局样式（非 scoped）：内容区骨架，作用于整个应用 -->
-<style>
-/* 内容区铺满剩余宽度，不做居中限宽（工具类窗口的常规做法） */
-.page-shell {
-  height: 100%;
+<style scoped>
+.context-hint {
+  padding-left: 10px;
+  border-left: 1px solid var(--border);
+  color: var(--muted-2);
+}
+
+.core-error {
+  box-shadow: var(--shadow-1);
+}
+
+.error-copy {
+  font-weight: 500;
+}
+
+.error-detail,
+.error-tip {
+  margin-top: 4px;
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+/* 动态组件没有 Vue Router，这里用一个内联渲染入口保持页面切换动画。 */
+:deep(.page-enter-active) {
+  transition: opacity 150ms ease, transform 150ms ease;
+}
+
+:deep(.page-enter-from) {
+  opacity: 0;
+  transform: translateY(5px);
+}
+
+@media (max-width: 1080px) {
+  .context-hint {
+    display: none;
+  }
 }
 </style>

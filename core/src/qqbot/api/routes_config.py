@@ -26,8 +26,9 @@ log = get_logger("api.config")
 # 允许通过 API 读写的配置键
 _KEYS = ("appid", "secret", "intents", "command_prefix", "superusers", "db_path", "log_level")
 
-# no_prefix 表的默认值（与 Settings.no_prefix 一致）
-_NO_PREFIX_DEFAULTS = {"private": True, "group_at": True, "group_all": False}
+# no_prefix 表的默认值：从 NoPrefixConfig 派生，不再手写镜像（0.3.32）。
+# 手写字典靠注释「与 Settings.no_prefix 一致」维持同步，改默认值时必漂移。
+_NO_PREFIX_DEFAULTS = NoPrefixConfig().model_dump()
 
 
 class NoPrefixBody(BaseModel):

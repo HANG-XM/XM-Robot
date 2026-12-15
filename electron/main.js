@@ -557,6 +557,30 @@ ipcMain.handle("pick-media-file", async () => {
   return { ok: true, path: filePath, name: path.basename(filePath), size };
 });
 
+/**
+ * 校验拖放文件。路径由 preload 的 webUtils 提供，文件系统操作留在主进程，
+ * 避免沙箱 preload 引用 node:fs 导致 window.qqbot 整体暴露失败。
+ */
+ipcMain.handle("inspect-dropped-file", (_event, payload) => {
+  const filePath = payload?.path;
+  if (typeof filePath !== "string" || !filePath) {
+    return { ok: false, error: "无法读取本地文件路径" };
+  }
+  try {
+    const stat = fs.statSync(filePath);
+    if (!stat.isFile()) return { ok: false, error: "请拖入单个文件，不支持文件夹" };
+    return {
+      ok: true,
+      path: filePath,
+      name: typeof payload.name === "string" ? payload.name : path.basename(filePath),
+      size: stat.size,
+      type: typeof payload.type === "string" ? payload.type : "",
+    };
+  } catch (err) {
+    return { ok: false, error: String(err) };
+  }
+});
+
 /** 打开 userData 目录（配置、日志、数据所在目录）。 */
 ipcMain.handle("open-userdata", async () => {
   const result = await shell.openPath(app.getPath("userData"));

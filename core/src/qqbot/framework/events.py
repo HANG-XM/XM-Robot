@@ -7,10 +7,10 @@
 不要写字符串字面量。
 """
 
-import time
 from dataclasses import dataclass
-from datetime import datetime
 from typing import Any
+
+from qqbot.framework._time import parse_timestamp
 
 # ---------- 群 / 好友管理事件（Intents.public_messages） ----------
 EVENT_GROUP_ADD_ROBOT = "group_add_robot"
@@ -63,18 +63,6 @@ EVENT_LABELS: dict[str, str] = {
     EVENT_GROUP_MEMBER_QUIT: "群成员退出",
     EVENT_INTERACTION_CREATE: "按钮点击 / 互动事件",
 }
-
-
-def _parse_timestamp(value: Any) -> int:
-    """把 RFC3339 时间字符串解析为 Unix 秒，失败则取当前时间。"""
-    if isinstance(value, (int, float)):
-        return int(value)
-    if isinstance(value, str):
-        try:
-            return int(datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp())
-        except ValueError:
-            pass
-    return int(time.time())
 
 
 @dataclass
@@ -153,7 +141,7 @@ class BotEventNormalizer:
         """GROUP_MEMBER_ADD / GROUP_MEMBER_QUIT。"""
         return BotEvent(
             event_type=event_type,
-            timestamp=_parse_timestamp(getattr(event, "timestamp", None)),
+            timestamp=parse_timestamp(getattr(event, "timestamp", None)),
             group_openid=getattr(event, "group_openid", None),
             user_openid=getattr(event, "member_openid", None) or getattr(event, "user_openid", None),
             event_id=BotEventNormalizer._event_id(event),
@@ -165,7 +153,7 @@ class BotEventNormalizer:
         """GROUP_ADD_ROBOT / GROUP_DEL_ROBOT / GROUP_MSG_RECEIVE / GROUP_MSG_REJECT。"""
         return BotEvent(
             event_type=event_type,
-            timestamp=_parse_timestamp(getattr(event, "timestamp", None)),
+            timestamp=parse_timestamp(getattr(event, "timestamp", None)),
             group_openid=getattr(event, "group_openid", None),
             op_member_openid=getattr(event, "op_member_openid", None),
             event_id=BotEventNormalizer._event_id(event),
@@ -177,7 +165,7 @@ class BotEventNormalizer:
         """FRIEND_ADD / FRIEND_DEL / C2C_MSG_RECEIVE / C2C_MSG_REJECT。"""
         return BotEvent(
             event_type=event_type,
-            timestamp=_parse_timestamp(getattr(event, "timestamp", None)),
+            timestamp=parse_timestamp(getattr(event, "timestamp", None)),
             user_openid=getattr(event, "openid", None),
             scene=getattr(event, "scene", None),
             scene_param=getattr(event, "scene_param", None),
@@ -190,7 +178,7 @@ class BotEventNormalizer:
         """GROUP_JOIN_REQUEST（需机器人为群管理员）。"""
         return BotEvent(
             event_type=EVENT_GROUP_JOIN_REQUEST,
-            timestamp=_parse_timestamp(getattr(event, "apply_at", None)),
+            timestamp=parse_timestamp(getattr(event, "apply_at", None)),
             group_openid=getattr(event, "group_openid", None),
             user_openid=getattr(event, "member_openid", None) or getattr(event, "union_openid", None),
             join_request_id=getattr(event, "join_request_id", None),
@@ -216,7 +204,7 @@ class BotEventNormalizer:
         resolved = getattr(getattr(event, "data", None), "resolved", None)
         return BotEvent(
             event_type=EVENT_INTERACTION_CREATE,
-            timestamp=_parse_timestamp(getattr(event, "timestamp", None)),
+            timestamp=parse_timestamp(getattr(event, "timestamp", None)),
             event_id=BotEventNormalizer._event_id(event),
             group_openid=getattr(event, "group_openid", None),
             # 群聊场景操作者在 group_member_openid，单聊在 user_openid

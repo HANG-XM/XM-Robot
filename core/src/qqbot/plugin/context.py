@@ -391,6 +391,25 @@ class PluginContext:
             raise RuntimeError(f"事件 {self.event_type} 不带 group_openid，无法查询禁言状态")
         return await self.framework.group_admin.get_mute_setting(group_id)
 
+    async def remove_members(
+        self, member_openids: list[str], group_openid: str | None = None
+    ) -> dict:
+        """批量移除群成员（需声明 `group_member_remove` 权限）。
+
+        `member_openids` 可一次给多个，框架按 20 自动分片（30 QPM）；
+        `group_openid` 缺省取事件所属群，单聊事件需显式传入。
+        成功返回 `{"success": True, "requested": N}`，失败抛 `GroupAdminError`。
+
+        这是**破坏性操作**：框架不做二次确认，也不校验目标身份，请在命令入口自行把关。
+        """
+        self._require("group_member_remove")
+        if not member_openids:
+            raise ValueError("member_openids 不能为空")
+        group_id = group_openid or self.group_openid
+        if not group_id:
+            raise RuntimeError("缺少 group_openid（事件里也没有，请显式传入）")
+        return await self.framework.group_admin.batch_remove(group_id, member_openids)
+
     # ---------- 撤回消息（需权限声明） ----------
 
     async def recall_message(self, message_id: str | None = None) -> None:

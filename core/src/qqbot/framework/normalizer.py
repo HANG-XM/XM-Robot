@@ -1,10 +1,10 @@
 """消息事件标准化：把 botpy 原始消息对象转换为统一的 MessageEvent。"""
 
 import json
-import time
-from dataclasses import asdict, dataclass
-from datetime import datetime
+from dataclasses import dataclass
 from typing import Any
+
+from qqbot.framework._time import parse_timestamp
 
 EVENT_C2C = "C2C_MESSAGE_CREATE"
 EVENT_GROUP_AT = "GROUP_AT_MESSAGE_CREATE"
@@ -21,18 +21,6 @@ def scene_from_event_type(event_type: str, group_openid: str | None = None) -> s
     if event_type == EVENT_C2C:
         return "c2c"
     return "group" if group_openid else "c2c"
-
-
-def _parse_timestamp(value: Any) -> int:
-    """把 RFC3339 时间字符串解析为 Unix 秒，失败则取当前时间。"""
-    if isinstance(value, (int, float)):
-        return int(value)
-    if isinstance(value, str):
-        try:
-            return int(datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp())
-        except ValueError:
-            pass
-    return int(time.time())
 
 
 def _media_list(message: Any) -> list[dict] | None:
@@ -201,7 +189,7 @@ class EventNormalizer:
         return MessageEvent(
             id=getattr(message, "event_id", None) or "",
             event_type=EVENT_C2C,
-            timestamp=_parse_timestamp(getattr(message, "timestamp", None)),
+            timestamp=parse_timestamp(getattr(message, "timestamp", None)),
             user_openid=openid,
             group_openid=None,
             msg_id=message.id or "",
@@ -230,7 +218,7 @@ class EventNormalizer:
         return MessageEvent(
             id=getattr(message, "event_id", None) or "",
             event_type=event_type,
-            timestamp=_parse_timestamp(getattr(message, "timestamp", None)),
+            timestamp=parse_timestamp(getattr(message, "timestamp", None)),
             user_openid=openid,
             group_openid=getattr(message, "group_openid", None) or "",
             msg_id=message.id or "",

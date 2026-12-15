@@ -1,54 +1,23 @@
-/**
- * 视觉 token 与 naive-ui 主题定制（深浅两套）
- *
- * 设计取向：克制、工具感（专业桌面软件），避免「模板感」：
- *   - 中低饱和钢蓝主色（不做高饱和撞色，不用紫色/粉色系）
- *   - 中等圆角（卡片 12 / 控件 8 / 标签 999）
- *   - 轻阴影、不发光；层次靠底色与阴影弱对比
- *   - 紧凑密度：小内边距、小字号层级、紧凑行高
- *   - 过渡用 ease-out，短时长
- *
- * ⚠️ 这里出现的每一个 token 名都必须是 naive-ui 真实存在的 —— 未知键会被**静默忽略**
- *    （不报错、只是样式不生效）。改动本文件后请重新核对 token 名。
- */
-
-// 主色：钢蓝（desaturated steel blue）
+/** 统一视觉 token：现代、克制、深浅色一致。Naive UI 与自定义 CSS 共用同一套语义色。 */
 const BRAND = {
-  light: {
-    color: "#4580c0",
-    hover: "#5b92cf",
-    pressed: "#376ba3",
-  },
-  dark: {
-    color: "#5f9ad4",
-    hover: "#7aaddf",
-    pressed: "#528bc4",
-  },
+  light: { color: "#5b5bd6", hover: "#7070e2", pressed: "#4848bd", soft: "rgba(91, 91, 214, 0.10)" },
+  dark: { color: "#8b8bf0", hover: "#a3a3f5", pressed: "#7777df", soft: "rgba(139, 139, 240, 0.15)" },
 };
 
-/**
- * 语义色。组件里需要用到「在线绿 / 警告橙 / 错误红」的地方（StatusCard 的数值、
- * SideBar 的状态胶囊、LogView 的级别色）无法读 naive-ui token，
- * 所以这里单独导出一份给 CSS 变量用 —— **值必须与下面 common 里的语义色保持一致**，
- * 否则界面会出现两种红。
- */
 const SEMANTIC = {
-  light: { success: "#1f9e63", warning: "#e0932a", error: "#cf4a63" },
-  dark: { success: "#4fd08a", warning: "#f0b251", error: "#f0788c" },
+  light: { success: "#169873", warning: "#d48816", error: "#dc4c64", info: "#3578d4" },
+  dark: { success: "#4bd6a3", warning: "#f0b85c", error: "#f78396", info: "#78aaff" },
 };
 
-// 深浅共用：字体栈、圆角、动效曲线
 const SHARED = {
-  fontFamily:
-    '"Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Hiragino Sans GB", system-ui, sans-serif',
+  fontFamily: '"Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif',
   fontFamilyMono: 'Consolas, "Cascadia Mono", "Courier New", monospace',
-  borderRadius: "8px",
-  borderRadiusSmall: "6px",
+  borderRadius: "10px",
+  borderRadiusSmall: "7px",
   cubicBezierEaseInOut: "cubic-bezier(0.4, 0, 0.2, 1)",
   cubicBezierEaseOut: "cubic-bezier(0.16, 1, 0.3, 1)",
 };
 
-/** 浅色主题 */
 export const lightOverrides = {
   common: {
     ...SHARED,
@@ -56,73 +25,72 @@ export const lightOverrides = {
     primaryColorHover: BRAND.light.hover,
     primaryColorPressed: BRAND.light.pressed,
     primaryColorSuppl: BRAND.light.color,
-    // 中性冷白底，不掺彩色倾向
-    bodyColor: "#f6f7f9",
+    bodyColor: "#f5f6fa",
     cardColor: "#ffffff",
-    // 轻阴影：短距离 + 低透明度，不发光
-    boxShadow1: "0 1px 2px rgba(30, 45, 70, 0.05)",
-    boxShadow2: "0 2px 8px rgba(30, 45, 70, 0.08)",
-    boxShadow3: "0 6px 20px rgba(30, 45, 70, 0.12)",
-    borderColor: "#e6e9ef",
-    dividerColor: "#edf0f4",
-    hoverColor: "#f2f5f8",
-    textColor1: "#252a33",
-    textColor2: "#4b5563",
-    textColor3: "#8a94a1",
-    // 语义色保持现状
-    successColor: "#1f9e63",
-    successColorHover: "#25b673",
-    warningColor: "#e0932a",
-    warningColorHover: "#f0a43a",
-    errorColor: "#cf4a63",
-    errorColorHover: "#e05a73",
+    popoverColor: "#ffffff",
+    modalColor: "#ffffff",
+    tableHeaderColor: "#f8f9fc",
+    inputColor: "#ffffff",
+    inputColorDisabled: "#f3f4f8",
+    borderColor: "#e7e9f0",
+    dividerColor: "#eef0f5",
+    hoverColor: "#f3f4f9",
+    pressedColor: "#ececfa",
+    closeColorHover: "#f3f4f9",
+    textColorBase: "#242838",
+    textColor1: "#202333",
+    textColor2: "#596176",
+    textColor3: "#9299aa",
+    successColor: SEMANTIC.light.success,
+    successColorHover: "#13ad81",
+    successColorSuppl: SEMANTIC.light.success,
+    warningColor: SEMANTIC.light.warning,
+    warningColorHover: "#e39a2c",
+    warningColorSuppl: SEMANTIC.light.warning,
+    errorColor: SEMANTIC.light.error,
+    errorColorHover: "#e45e75",
+    errorColorSuppl: SEMANTIC.light.error,
+    infoColor: SEMANTIC.light.info,
+    infoColorHover: "#4787e3",
+    infoColorSuppl: SEMANTIC.light.info,
+    boxShadow1: "0 1px 2px rgba(26, 32, 56, 0.04)",
+    boxShadow2: "0 6px 20px rgba(26, 32, 56, 0.07)",
+    boxShadow3: "0 16px 42px rgba(26, 32, 56, 0.14)",
   },
   Card: {
-    borderRadius: "12px",
-    paddingSmall: "12px 14px",
-    paddingMedium: "16px 18px",
-    paddingLarge: "20px 22px",
+    color: "#ffffff",
+    borderRadius: "14px",
+    borderColor: "#e7e9f0",
+    paddingSmall: "16px 18px",
+    paddingMedium: "18px 20px",
+    paddingLarge: "22px 24px",
     titleFontSizeMedium: "14px",
-    boxShadow: "0 2px 8px rgba(30, 45, 70, 0.08)",
+    titleFontSizeSmall: "13px",
+    boxShadow: "0 1px 2px rgba(26, 32, 56, 0.04)",
   },
-  Input: {
-    borderRadius: "8px",
-    boxShadowFocus: "0 0 0 2px rgba(69, 128, 192, 0.20)",
-  },
-  InternalSelection: {
-    boxShadowFocus: "0 0 0 2px rgba(69, 128, 192, 0.20)",
-  },
-  DataTable: { borderRadius: "10px" },
-  Dialog: { borderRadius: "14px" },
-  Layout: {
-    color: "#f6f7f9",
-    siderColor: "#ffffff",
-    siderBorderColor: "transparent",
-  },
-  Menu: {
-    borderRadius: "8px",
-    itemHeight: "36px",
-    itemColorActive: "rgba(69, 128, 192, 0.10)",
-    itemColorActiveHover: "rgba(69, 128, 192, 0.15)",
-    itemColorHover: "rgba(69, 128, 192, 0.06)",
-    itemTextColorActive: BRAND.light.pressed,
-    itemTextColorActiveHover: BRAND.light.pressed,
-    itemIconColorActive: BRAND.light.pressed,
-    itemTextColor: "#4b5563",
-  },
-  Button: {
-    borderRadiusMedium: "8px",
-    borderRadiusSmall: "6px",
-    borderRadiusLarge: "10px",
-    fontWeight: "500",
-    fontWeightStrong: "600",
-  },
-  Tag: { borderRadius: "999px", heightSmall: "22px" },
-  Progress: { railHeight: "8px" },
-  Alert: { borderRadius: "10px" },
+  Input: { borderRadius: "9px", color: "#ffffff", borderColor: "#dfe2eb", boxShadowFocus: "0 0 0 3px rgba(91, 91, 214, 0.13)" },
+  InternalSelection: { borderRadius: "9px", color: "#ffffff", borderColor: "#dfe2eb", boxShadowFocus: "0 0 0 3px rgba(91, 91, 214, 0.13)" },
+  AutoComplete: { borderRadius: "10px", color: "#ffffff" },
+  Select: { borderRadius: "10px", color: "#ffffff" },
+  DataTable: { borderRadius: "12px", borderColor: "#e7e9f0", thColor: "#f8f9fc", tdColor: "#ffffff", thTextColor: "#9299aa", tdTextColor: "#3d4458", thBorderColor: "#e7e9f0", tdBorderColor: "#eef0f5", hoverColor: "#f7f7fd" },
+  Dialog: { borderRadius: "16px", color: "#ffffff", padding: "22px" },
+  Modal: { borderRadius: "16px", color: "#ffffff" },
+  Popover: { borderRadius: "12px", color: "#ffffff", boxShadow: "0 12px 32px rgba(26, 32, 56, 0.16)" },
+  Tooltip: { borderRadius: "8px", color: "#31364a", textColor: "#ffffff" },
+  Layout: { color: "#f5f6fa", siderColor: "#fbfbfd", headerColor: "rgba(255,255,255,0.82)", siderBorderColor: "#e7e9f0", headerBorderColor: "#e7e9f0" },
+  Menu: { borderRadius: "9px", itemHeight: "40px", itemColorActive: "rgba(91, 91, 214, 0.10)", itemColorActiveHover: "rgba(91, 91, 214, 0.14)", itemColorHover: "rgba(91, 91, 214, 0.06)", itemTextColor: "#596176", itemTextColorActive: BRAND.light.pressed, itemTextColorActiveHover: BRAND.light.pressed, itemIconColor: "#7d8497", itemIconColorActive: BRAND.light.pressed, itemIconColorActiveHover: BRAND.light.pressed, groupTextColor: "#a1a7b6" },
+  Button: { borderRadiusMedium: "9px", borderRadiusSmall: "7px", borderRadiusLarge: "11px", fontWeight: "500", fontWeightStrong: "600", colorPrimary: BRAND.light.color, colorHoverPrimary: BRAND.light.hover, colorPressedPrimary: BRAND.light.pressed, colorFocusPrimary: "rgba(91, 91, 214, 0.14)" },
+  Tag: { borderRadius: "999px", heightSmall: "23px", fontSizeSmall: "11px", color: "#f1f2f7", colorBordered: "#f1f2f7" },
+  Progress: { railHeight: "7px", fillColor: BRAND.light.color, railColor: "#eceef5", textColor: "#596176", fontSize: "12px" },
+  Alert: { borderRadius: "11px", fontSize: "13px", titleFontSize: "13px" },
+  Checkbox: { borderRadius: "5px", color: "#ffffff", checkMarkColor: "#ffffff", borderColor: "#cfd3df", boxShadowFocus: "0 0 0 3px rgba(91, 91, 214, 0.12)" },
+  Radio: { buttonBorderColor: "#dfe2eb", buttonBorderColorActive: BRAND.light.color, buttonTextColor: "#596176", buttonTextColorActive: BRAND.light.pressed, buttonColorActive: "rgba(91, 91, 214, 0.09)", buttonBoxShadowFocus: "0 0 0 3px rgba(91, 91, 214, 0.12)" },
+  Switch: { railColor: "#d7dae4", railColorActive: BRAND.light.color, boxShadowFocus: "0 0 0 3px rgba(91, 91, 214, 0.12)" },
+  Pagination: { itemColor: "#ffffff", itemColorHover: "#f1f2f8", itemColorActive: BRAND.light.color, itemTextColorActive: "#ffffff", itemBorderColor: "#e2e5ee", itemBorderColorActive: BRAND.light.color },
+  Descriptions: { labelTextColor: "#9299aa", textColor: "#3d4458", thColor: "#f8f9fc", tdColor: "#ffffff", borderColor: "#eef0f5" },
+  Form: { labelTextColor: "#596176", labelFontSizeMedium: "13px", feedbackTextColor: SEMANTIC.light.error },
 };
 
-/** 深色主题 —— 带蓝的深灰底，不是纯黑 */
 export const darkOverrides = {
   common: {
     ...SHARED,
@@ -130,113 +98,106 @@ export const darkOverrides = {
     primaryColorHover: BRAND.dark.hover,
     primaryColorPressed: BRAND.dark.pressed,
     primaryColorSuppl: BRAND.dark.color,
-    bodyColor: "#1a1d23",
-    cardColor: "#23272e",
-    boxShadow1: "0 1px 2px rgba(0, 0, 0, 0.25)",
-    boxShadow2: "0 2px 8px rgba(0, 0, 0, 0.30)",
-    boxShadow3: "0 6px 20px rgba(0, 0, 0, 0.38)",
-    borderColor: "#333943",
-    dividerColor: "#2c313a",
-    hoverColor: "#2a2f37",
-    textColor1: "#eef1f5",
-    textColor2: "#ccd3dc",
-    textColor3: "#8a94a1",
-    // 深色下要提亮：同一组色值放到深底上会发闷
-    successColor: "#4fd08a",
-    successColorHover: "#63dd9c",
-    warningColor: "#f0b251",
-    warningColorHover: "#f7c26c",
-    errorColor: "#f0788c",
-    errorColorHover: "#f78ea0",
+    bodyColor: "#11131b",
+    cardColor: "#1a1d27",
+    popoverColor: "#20232f",
+    modalColor: "#1a1d27",
+    tableHeaderColor: "#181b24",
+    inputColor: "#20232f",
+    inputColorDisabled: "#1c1f29",
+    borderColor: "#2c3040",
+    dividerColor: "#272b38",
+    hoverColor: "#242836",
+    pressedColor: "#2a2d43",
+    closeColorHover: "#292d3b",
+    textColorBase: "#e7e9f2",
+    textColor1: "#eef0f7",
+    textColor2: "#b1b7c9",
+    textColor3: "#777f94",
+    successColor: SEMANTIC.dark.success,
+    successColorHover: "#68e2b6",
+    successColorSuppl: SEMANTIC.dark.success,
+    warningColor: SEMANTIC.dark.warning,
+    warningColorHover: "#f6c77d",
+    warningColorSuppl: SEMANTIC.dark.warning,
+    errorColor: SEMANTIC.dark.error,
+    errorColorHover: "#fa9aab",
+    errorColorSuppl: SEMANTIC.dark.error,
+    infoColor: SEMANTIC.dark.info,
+    infoColorHover: "#93bbff",
+    infoColorSuppl: SEMANTIC.dark.info,
+    boxShadow1: "0 1px 2px rgba(0, 0, 0, 0.20)",
+    boxShadow2: "0 8px 24px rgba(0, 0, 0, 0.24)",
+    boxShadow3: "0 18px 48px rgba(0, 0, 0, 0.38)",
   },
-  Card: {
-    borderRadius: "12px",
-    paddingSmall: "12px 14px",
-    paddingMedium: "16px 18px",
-    paddingLarge: "20px 22px",
-    titleFontSizeMedium: "14px",
-    boxShadow: "0 2px 8px rgba(0, 0, 0, 0.30)",
-  },
-  Input: {
-    borderRadius: "8px",
-    boxShadowFocus: "0 0 0 2px rgba(95, 154, 212, 0.25)",
-  },
-  InternalSelection: {
-    boxShadowFocus: "0 0 0 2px rgba(95, 154, 212, 0.25)",
-  },
-  DataTable: { borderRadius: "10px" },
-  Dialog: { borderRadius: "14px" },
-  Layout: {
-    color: "#1a1d23",
-    siderColor: "#20242b",
-    siderBorderColor: "transparent",
-  },
-  Menu: {
-    borderRadius: "8px",
-    itemHeight: "36px",
-    itemColorActive: "rgba(95, 154, 212, 0.16)",
-    itemColorActiveHover: "rgba(95, 154, 212, 0.22)",
-    itemColorHover: "rgba(95, 154, 212, 0.08)",
-    itemTextColorActive: BRAND.dark.hover,
-    itemTextColorActiveHover: BRAND.dark.hover,
-    itemIconColorActive: BRAND.dark.hover,
-    itemTextColor: "#ccd3dc",
-  },
-  Button: {
-    borderRadiusMedium: "8px",
-    borderRadiusSmall: "6px",
-    borderRadiusLarge: "10px",
-    fontWeight: "500",
-    fontWeightStrong: "600",
-  },
-  Tag: { borderRadius: "999px", heightSmall: "22px" },
-  Progress: { railHeight: "8px" },
-  Alert: { borderRadius: "10px" },
+  Card: { color: "#1a1d27", borderRadius: "14px", borderColor: "#2c3040", paddingSmall: "16px 18px", paddingMedium: "18px 20px", paddingLarge: "22px 24px", titleFontSizeMedium: "14px", titleFontSizeSmall: "13px", boxShadow: "0 1px 2px rgba(0, 0, 0, 0.20)" },
+  Input: { borderRadius: "9px", color: "#20232f", borderColor: "#34394b", boxShadowFocus: "0 0 0 3px rgba(139, 139, 240, 0.18)" },
+  InternalSelection: { borderRadius: "9px", color: "#20232f", borderColor: "#34394b", boxShadowFocus: "0 0 0 3px rgba(139, 139, 240, 0.18)" },
+  AutoComplete: { borderRadius: "10px", color: "#20232f" },
+  Select: { borderRadius: "10px", color: "#20232f" },
+  DataTable: { borderRadius: "12px", borderColor: "#2c3040", thColor: "#181b24", tdColor: "#1a1d27", thTextColor: "#777f94", tdTextColor: "#b8bfd1", thBorderColor: "#2c3040", tdBorderColor: "#272b38", hoverColor: "#222633" },
+  Dialog: { borderRadius: "16px", color: "#1a1d27", padding: "22px" },
+  Modal: { borderRadius: "16px", color: "#1a1d27" },
+  Popover: { borderRadius: "12px", color: "#20232f", boxShadow: "0 14px 36px rgba(0, 0, 0, 0.36)" },
+  Tooltip: { borderRadius: "8px", color: "#e7e9f2", textColor: "#1a1d27" },
+  Layout: { color: "#11131b", siderColor: "#151822", headerColor: "rgba(20, 23, 32, 0.86)", siderBorderColor: "#272b38", headerBorderColor: "#272b38" },
+  Menu: { borderRadius: "9px", itemHeight: "40px", itemColorActive: "rgba(139, 139, 240, 0.15)", itemColorActiveHover: "rgba(139, 139, 240, 0.20)", itemColorHover: "rgba(139, 139, 240, 0.08)", itemTextColor: "#aeb5c8", itemTextColorActive: "#b8b8ff", itemTextColorActiveHover: "#c7c7ff", itemIconColor: "#7d859b", itemIconColorActive: "#a9a9ff", itemIconColorActiveHover: "#c0c0ff", groupTextColor: "#697186" },
+  Button: { borderRadiusMedium: "9px", borderRadiusSmall: "7px", borderRadiusLarge: "11px", fontWeight: "500", fontWeightStrong: "600", colorPrimary: BRAND.dark.color, colorHoverPrimary: BRAND.dark.hover, colorPressedPrimary: BRAND.dark.pressed, colorFocusPrimary: "rgba(139, 139, 240, 0.16)" },
+  Tag: { borderRadius: "999px", heightSmall: "23px", fontSizeSmall: "11px", color: "#252938", colorBordered: "#252938" },
+  Progress: { railHeight: "7px", fillColor: BRAND.dark.color, railColor: "#2a2f3f", textColor: "#b1b7c9", fontSize: "12px" },
+  Alert: { borderRadius: "11px", fontSize: "13px", titleFontSize: "13px" },
+  Checkbox: { borderRadius: "5px", color: "#20232f", checkMarkColor: "#171924", borderColor: "#42485c", boxShadowFocus: "0 0 0 3px rgba(139, 139, 240, 0.18)" },
+  Radio: { buttonBorderColor: "#34394b", buttonBorderColorActive: BRAND.dark.color, buttonTextColor: "#aeb5c8", buttonTextColorActive: "#bdbdff", buttonColorActive: "rgba(139, 139, 240, 0.14)", buttonBoxShadowFocus: "0 0 0 3px rgba(139, 139, 240, 0.18)" },
+  Switch: { railColor: "#3b4154", railColorActive: BRAND.dark.color, boxShadowFocus: "0 0 0 3px rgba(139, 139, 240, 0.18)" },
+  Pagination: { itemColor: "#20232f", itemColorHover: "#292e3e", itemColorActive: BRAND.dark.color, itemTextColorActive: "#171924", itemBorderColor: "#34394b", itemBorderColorActive: BRAND.dark.color },
+  Descriptions: { labelTextColor: "#777f94", textColor: "#b8bfd1", thColor: "#181b24", tdColor: "#1a1d27", borderColor: "#272b38" },
+  Form: { labelTextColor: "#b1b7c9", labelFontSizeMedium: "13px", feedbackTextColor: SEMANTIC.dark.error },
 };
 
-/** 主色值，供 CSS 变量使用（SVG 描边等无法走 naive-ui token 的地方） */
 export const brandColor = BRAND;
-
-/** 语义色值，供 CSS 变量使用 —— 与 common.successColor / warningColor / errorColor 同值 */
 export const semanticColor = SEMANTIC;
 
-/**
- * 一次给出「该写进 :root 的全部 CSS 变量」。
- * App.vue 只调这一个函数，避免变量名散落在两个文件里各写一遍。
- */
 export function cssVarsFor(isDark) {
   const b = isDark ? BRAND.dark : BRAND.light;
   const s = isDark ? SEMANTIC.dark : SEMANTIC.light;
   return {
     "--brand": b.color,
     "--brand-hover": b.hover,
-    "--brand-soft": isDark ? "rgba(95, 154, 212, 0.16)" : "rgba(69, 128, 192, 0.10)",
+    "--brand-soft": b.soft,
     "--success": s.success,
     "--warning": s.warning,
     "--error": s.error,
-    "--success-soft": isDark ? "rgba(79, 208, 138, 0.14)" : "rgba(31, 158, 99, 0.10)",
-    "--warning-soft": isDark ? "rgba(240, 178, 81, 0.12)" : "rgba(224, 147, 42, 0.10)",
-    "--error-soft": isDark ? "rgba(240, 120, 140, 0.10)" : "rgba(207, 74, 99, 0.07)",
-    "--border": isDark ? "#333943" : "#e6e9ef",
-    "--muted": "#8a94a1",
-    "--muted-2": isDark ? "#77808d" : "#9aa3b0",
-    "--text-1": isDark ? "#eef1f5" : "#252a33",
-    "--text-2": isDark ? "#ccd3dc" : "#4b5563",
-    "--surface": isDark ? "#23272e" : "#ffffff",
-    "--surface-soft": isDark ? "rgba(255, 255, 255, 0.06)" : "rgba(30, 45, 70, 0.05)",
-    // 阴影/动效 token：与 themeOverrides.common.boxShadow1~3 同值，供 scoped 样式使用
-    "--shadow-1": isDark ? "0 1px 2px rgba(0, 0, 0, 0.25)" : "0 1px 2px rgba(30, 45, 70, 0.05)",
-    "--shadow-2": isDark ? "0 2px 8px rgba(0, 0, 0, 0.30)" : "0 2px 8px rgba(30, 45, 70, 0.08)",
-    "--shadow-3": isDark ? "0 6px 20px rgba(0, 0, 0, 0.38)" : "0 6px 20px rgba(30, 45, 70, 0.12)",
-    "--focus-ring": isDark ? "0 0 0 2px rgba(95, 154, 212, 0.25)" : "0 0 0 2px rgba(69, 128, 192, 0.20)",
+    "--info": s.info,
+    "--success-soft": isDark ? "rgba(75, 214, 163, 0.13)" : "rgba(22, 152, 115, 0.10)",
+    "--warning-soft": isDark ? "rgba(240, 184, 92, 0.13)" : "rgba(212, 136, 22, 0.10)",
+    "--error-soft": isDark ? "rgba(247, 131, 150, 0.13)" : "rgba(220, 76, 100, 0.09)",
+    "--info-soft": isDark ? "rgba(120, 170, 255, 0.13)" : "rgba(53, 120, 212, 0.09)",
+    "--border": isDark ? "#2c3040" : "#e7e9f0",
+    "--muted": isDark ? "#858da3" : "#8790a3",
+    "--muted-2": isDark ? "#626b81" : "#a4abba",
+    "--text-1": isDark ? "#eef0f7" : "#202333",
+    "--text-2": isDark ? "#b1b7c9" : "#596176",
+    "--surface": isDark ? "#1a1d27" : "#ffffff",
+    "--surface-raised": isDark ? "#20232f" : "#ffffff",
+    "--surface-soft": isDark ? "rgba(255, 255, 255, 0.055)" : "rgba(32, 35, 51, 0.045)",
+    "--app-bg": isDark ? "#11131b" : "#f5f6fa",
+    "--sidebar-bg": isDark ? "#151822" : "#fbfbfd",
+    "--topbar-bg": isDark ? "rgba(17, 19, 27, 0.82)" : "rgba(245, 246, 250, 0.84)",
+    "--ambient-brand": isDark ? "rgba(91, 91, 214, 0.10)" : "rgba(91, 91, 214, 0.07)",
+    "--table-head": isDark ? "#181b24" : "#f8f9fc",
+    "--table-hover": isDark ? "#222633" : "#f8f8fe",
+    "--scrollbar": isDark ? "rgba(160, 168, 192, 0.24)" : "rgba(100, 108, 130, 0.24)",
+    "--scrollbar-hover": isDark ? "rgba(160, 168, 192, 0.42)" : "rgba(100, 108, 130, 0.42)",
+    "--shadow-1": isDark ? "0 1px 2px rgba(0, 0, 0, 0.20)" : "0 1px 2px rgba(26, 32, 56, 0.04)",
+    "--shadow-2": isDark ? "0 8px 24px rgba(0, 0, 0, 0.24)" : "0 6px 20px rgba(26, 32, 56, 0.07)",
+    "--shadow-3": isDark ? "0 18px 48px rgba(0, 0, 0, 0.38)" : "0 16px 42px rgba(26, 32, 56, 0.14)",
+    "--focus-ring": isDark ? "0 0 0 3px rgba(139, 139, 240, 0.20)" : "0 0 0 3px rgba(91, 91, 214, 0.14)",
     "--ease-out": "cubic-bezier(0.16, 1, 0.3, 1)",
-    // 消息气泡底色：发出=主色浅底，收到=中性灰底（聊天软件惯例）
-    "--bubble-out": isDark ? "rgba(95, 154, 212, 0.20)" : "rgba(69, 128, 192, 0.14)",
-    "--bubble-in": isDark ? "rgba(255, 255, 255, 0.07)" : "rgba(30, 45, 70, 0.05)",
+    "--bubble-out": isDark ? "rgba(139, 139, 240, 0.22)" : "rgba(91, 91, 214, 0.12)",
+    "--bubble-in": isDark ? "rgba(255, 255, 255, 0.065)" : "rgba(32, 35, 51, 0.045)",
   };
 }
 
-/** 取某一套的 themeOverrides */
 export function overridesFor(isDark) {
   return isDark ? darkOverrides : lightOverrides;
 }

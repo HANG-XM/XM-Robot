@@ -1,11 +1,13 @@
 """GroupAdminService 群成员管理（列表/详情/批量移除/群黑名单）单元测试。
 
-覆盖：Route 方法/路径/路径参数与 json 体 / 21 人自动分片（20+1）与失败合并 /
-11253 白名单显式翻译 / fail_openids 原样透传 / cursor-limit 透传与上限截断 /
-空列表拦截。全部用 FakeHttp 记录调用，不触网。异步断言用 asyncio.run（既有范式）。
+覆盖：Route 方法/路径/路径参数与 json 体（batch_remove 按官方 2026-12 转正形状，
+请求体无 add_to_member_blacklist）/ 21 人自动分片（20+1）/ 40103011/40103012 权限开关文案 /
+11253 群黑名单内邀翻译 / fail_openids 原样透传 / cursor-limit 透传与上限截断 /
+空列表拦截 / ctx.remove_members 权限校验与缺省群。全部用 FakeHttp，不触网。
 """
 
 import asyncio
+from types import SimpleNamespace
 
 import pytest
 from botpy.errors import ApiError, ForbiddenError
@@ -15,6 +17,7 @@ from qqbot.framework.errors import (
     GroupAdminError,
 )
 from qqbot.framework.group_admin import GroupAdminService
+from qqbot.plugin.context import PluginContext
 
 
 # ---------- 夹具 ----------
@@ -81,29 +84,44 @@ def test_get_member_route():
 # ---------- 批量移除 ----------
 
 def test_batch_remove_payload():
+    """官方 2026-12 转正形状：请求体只有 member_openids，一个多余字段都不能有。"""
     svc, http = make_service(results=[{"remove_members_result": "success"}])
     resp = asyncio.run(svc.batch_remove("G1", ["A", "B"]))
     route, kw = http.calls[0]
     assert route.method == "POST"
     assert route.path == "/v2/groups/{group_openid}/batch_remove_members"
-    assert kw["json"] == {"member_openids": ["A", "B"], "add_to_member_blacklist": False}
-    assert resp == {"fail_openids": []}
+    assert kw["json"] == {"member_openids": ["A", "B"]}
+    assert "add_to_member_blacklist" not in kw["json"]
+    assert resp == {"success": True, "requested": 2}
 
 
-def test_batch_remove_blacklist_flag():
-    svc, http = make_service(results=[{}])
-    asyncio.run(svc.batch_remove("G1", ["A"], add_to_blacklist=True))
-    _, kw = http.calls[0]
-    assert kw["json"]["add_to_member_blacklist"] is True
+@pytest.mark.parametrize(
+    "code, hint",
+    [(40103012, "群主"), (40103011, "WEB 管理端")],
+)
+def test_batch_remove_permission_codes_actionable(code, hint):
+    """权限开关错误码翻成可操作文案，而不是丢给用户一个裸数字。"""
+    svc, _ = make_service(results=[ApiError("no permission", code)])
+    with pytest.raises(GroupAdminError) as excinfo:
+        asyncio.run(svc.batch_remove("G1", ["A"]))
+    assert "移除群成员" in str(excinfo.value)
+    assert hint in str(excinfo.value)
 
 
-def test_batch_remove_21_members_two_chunks_merged():
-    """21 个成员 -> 恰好两次请求（20+1），各片失败列表正确合并。"""
+def test_batch_remove_non_success_response_rejected():
+    """平台回了 200 但结果不是 success —— 不能当成功吞掉。"""
+    svc, _ = make_service(results=[{"remove_members_result": "partial"}])
+    with pytest.raises(GroupAdminError, match="未返回 success"):
+        asyncio.run(svc.batch_remove("G1", ["A"]))
+
+
+def test_batch_remove_21_members_two_chunks():
+    """21 个成员 -> 恰好两次请求（20+1），逐片校验官方 success 响应。"""
     ids = [f"M{i:02d}" for i in range(21)]
     svc, http = make_service(
         results=[
-            {"add_to_member_blacklist_fail_openids": ["M03", "M07"]},
-            {"add_to_member_blacklist_fail_openids": ["M20"]},
+            {"remove_members_result": "success"},
+            {"remove_members_result": "success"},
         ]
     )
     resp = asyncio.run(svc.batch_remove("G1", ids))
@@ -113,7 +131,8 @@ def test_batch_remove_21_members_two_chunks_merged():
     assert (len(first), len(second)) == (20, 1)
     assert first == ids[:20]
     assert second == ids[20:]
-    assert resp == {"fail_openids": ["M03", "M07", "M20"]}
+    assert all(kw["json"].keys() == {"member_openids"} for _, kw in http.calls)
+    assert resp == {"success": True, "requested": 21}
 
 
 def test_batch_remove_empty_raises():
@@ -219,3 +238,58 @@ def test_api_not_injected():
     ):
         with pytest.raises(GroupAdminError, match="BotAPI"):
             asyncio.run(coro)
+
+
+# ---------- ctx.remove_members 快捷方法 ----------
+
+class FakeEvent:
+    def __init__(self, group_openid=None):
+        self.group_openid = group_openid
+        self.user_openid = "U1"
+
+
+def make_ctx(permissions, group_openid="G1", results=None):
+    svc, http = make_service(results)
+    framework = SimpleNamespace(group_admin=svc)
+    return PluginContext(FakeEvent(group_openid), framework, "test_plugin", permissions), http
+
+
+def test_ctx_remove_members_defaults_to_event_group():
+    ctx, http = make_ctx(
+        ["group_member_remove"], results=[{"remove_members_result": "success"}]
+    )
+    resp = asyncio.run(ctx.remove_members(["A", "B"]))
+    assert resp == {"success": True, "requested": 2}
+    route, kw = http.calls[0]
+    assert route.parameters == {"group_openid": "G1"}
+    assert kw["json"] == {"member_openids": ["A", "B"]}
+
+
+def test_ctx_remove_members_explicit_group_overrides_event():
+    ctx, http = make_ctx(
+        ["group_member_remove"], group_openid="G1",
+        results=[{"remove_members_result": "success"}],
+    )
+    asyncio.run(ctx.remove_members(["A"], group_openid="G2"))
+    assert http.calls[0][0].parameters == {"group_openid": "G2"}
+
+
+def test_ctx_remove_members_requires_permission():
+    ctx, http = make_ctx([])
+    with pytest.raises(PermissionError, match="group_member_remove"):
+        asyncio.run(ctx.remove_members(["A"]))
+    assert http.calls == []
+
+
+def test_ctx_remove_members_without_group_raises():
+    ctx, http = make_ctx(["group_member_remove"], group_openid=None)
+    with pytest.raises(RuntimeError, match="group_openid"):
+        asyncio.run(ctx.remove_members(["A"]))
+    assert http.calls == []
+
+
+def test_ctx_remove_members_empty_raises():
+    ctx, http = make_ctx(["group_member_remove"])
+    with pytest.raises(ValueError, match="不能为空"):
+        asyncio.run(ctx.remove_members([]))
+    assert http.calls == []

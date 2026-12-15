@@ -1,13 +1,13 @@
 {
   "name": "qqbot-desktop",
-  "version": "0.3.31",
+  "version": "0.3.32",
   "private": true,
   "description": "QQ 机器人桌面壳（Electron + Vue3 + Naive UI）",
   "main": "main.js",
   "scripts": {
     "dev": "concurrently -k \"vite\" \"wait-on tcp:127.0.0.1:5173 && electron .\"",
     "build": "vite build",
-    "test": "node --test test/voice.test.js",
+    "test": "node --test test/voice.test.js test/preload.test.js",
     "start": "electron .",
     "dist": "electron-builder"
   },

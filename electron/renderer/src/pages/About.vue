@@ -4,12 +4,15 @@
  * 数据来自核心 GET /api/about。
  */
 import { computed, onMounted, ref } from "vue";
-import { NButton, NCard, NDescriptions, NDescriptionsItem, NTooltip, useMessage } from "naive-ui";
+import { NButton, NCard, NDescriptions, NDescriptionsItem, NSkeleton, NTooltip, useMessage } from "naive-ui";
+import AppIcon from "../components/AppIcon.vue";
 import PageHeader from "../components/PageHeader.vue";
 import { get } from "../api/client";
 
 const message = useMessage();
 const about = ref(null);
+const loading = ref(true);
+const failed = ref(false);
 
 /** 秒数 → "X 天 X 小时 X 分"。 */
 const uptimeText = computed(() => {
@@ -39,10 +42,15 @@ const startedAtText = computed(() => {
 });
 
 async function load() {
+  loading.value = true;
+  failed.value = false;
   try {
     about.value = await get("/api/about");
   } catch (e) {
+    failed.value = true;
     message.error(`获取版本信息失败：${e.message}`);
+  } finally {
+    loading.value = false;
   }
 }
 
@@ -52,11 +60,10 @@ async function openUserData() {
 }
 
 function openRepo() {
-  if (about.value?.repo_url) window.open(about.value.repo_url, "_blank");
-}
-
-function checkUpdate() {
-  message.info("暂未实现");
+  const url = about.value?.repo_url;
+  if (!url) return;
+  if (window.qqbot?.openExternal) window.qqbot.openExternal(url);
+  else window.open(url, "_blank", "noopener");
 }
 
 onMounted(load);
@@ -64,20 +71,24 @@ onMounted(load);
 
 <template>
   <div class="about">
-    <page-header title="关于" subtitle="版本信息与项目链接">
+    <page-header eyebrow="System" title="关于与诊断" subtitle="查看框架版本、运行环境和数据位置，排查问题时更高效。">
       <template #actions>
-        <n-button size="small" @click="openUserData">打开数据目录</n-button>
+        <n-button size="small" :loading="loading" @click="load">刷新</n-button>
+        <n-button size="small" type="primary" @click="openUserData"><template #icon><AppIcon name="folder" :size="15" /></template>打开数据目录</n-button>
         <n-tooltip :disabled="!!about?.repo_url" placement="top">
           <template #trigger>
             <n-button size="small" :disabled="!about?.repo_url" @click="openRepo">项目主页</n-button>
           </template>
           暂未配置仓库地址
         </n-tooltip>
-        <n-button size="small" @click="checkUpdate">检查更新</n-button>
       </template>
     </page-header>
 
-    <n-card size="small" class="hero">
+    <n-card v-if="loading" size="small" class="hero"><div class="hero-row"><NSkeleton text :repeat="2" /></div></n-card>
+    <n-card v-else-if="failed" size="small" class="hero">
+      <div class="hero-row"><div class="hero-texts"><span class="hero-name">版本信息暂时不可用</span><span class="hero-sub">核心接口未响应，请检查连接后重试。</span></div></div>
+    </n-card>
+    <n-card v-else size="small" class="hero">
       <div class="hero-row">
         <span class="logo-mark">梦</span>
         <div class="hero-texts">
@@ -88,7 +99,8 @@ onMounted(load);
       </div>
     </n-card>
 
-    <n-card v-if="about" size="small" title="运行环境" class="section-gap">
+    <div v-if="about" class="about-grid">
+    <n-card size="small" title="运行环境" class="section-gap">
       <n-descriptions label-placement="left" :column="1" bordered size="small">
         <n-descriptions-item label="核心版本">{{ about.core_version }}</n-descriptions-item>
         <n-descriptions-item label="Python 版本">
@@ -119,16 +131,23 @@ onMounted(load);
         </n-descriptions-item>
       </n-descriptions>
     </n-card>
+    </div>
   </div>
 </template>
 
 <style scoped>
 .about {
-  max-width: 720px;
+  width: 100%;
+  max-width: 1040px;
 }
-.section-gap {
-  margin-top: 12px;
+.about-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 16px;
+  margin-top: 16px;
 }
+.section-gap { margin-top: 0; }
 .hero-row {
   display: flex;
   align-items: center;
@@ -177,12 +196,15 @@ onMounted(load);
 /* 路径较长：截断显示，悬停 title 可看全 */
 .path {
   display: inline-block;
-  max-width: 380px;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   vertical-align: bottom;
   font-size: 12px;
   color: var(--muted);
+}
+@media (max-width: 900px) {
+  .about-grid { grid-template-columns: 1fr; }
 }
 </style>

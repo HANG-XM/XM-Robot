@@ -301,7 +301,7 @@ async function importConfig() {
 
 <template>
   <div class="settings">
-    <page-header title="设置" subtitle="机器人连接、消息处理与界面偏好">
+    <page-header eyebrow="Preferences" title="设置" subtitle="配置机器人连接、消息处理规则与桌面端偏好。">
       <template #actions>
         <n-button
           v-if="needRestart"
@@ -313,14 +313,19 @@ async function importConfig() {
         >
           重启核心
         </n-button>
-        <n-button size="small" type="primary" :loading="saving" :disabled="loadFailed" @click="save">
-          {{ loadFailed ? "读取失败，已禁用保存" : "保存配置" }}
-        </n-button>
+        <n-tag v-if="loadFailed" size="small" type="error">读取失败，已禁用保存</n-tag>
       </template>
     </page-header>
 
-    <n-space vertical size="large">
-    <n-card size="small">
+    <n-alert v-if="loadFailed" type="error" title="配置读取失败" class="page-notice">
+      为避免用空表单覆盖现有配置，保存已暂时禁用。请确认核心连接正常后刷新页面。
+    </n-alert>
+    <n-alert v-if="needRestart" type="warning" title="有配置等待生效" class="page-notice">
+      配置已保存，但需要重启核心后才会应用。
+    </n-alert>
+
+    <div class="settings-grid">
+    <n-card size="small" class="settings-card">
       <template #header>
         <n-space align="center" :size="8">
           <span>基础配置</span>
@@ -431,7 +436,7 @@ async function importConfig() {
       </n-space>
       <n-text v-else depth="3" style="font-size: 12px">黑名单为空。</n-text>
       <n-alert type="info" :bordered="false" style="margin-top: 8px">
-        命中黑名单的群/用户发来的消息会被框架直接忽略：不写消息流、不进插件、不回复命令；
+        命中黑名单的群/用户发来的消息仍会写入消息流供审计，但不会进入插件、不匹配命令、不回复；
         仅在拉黑后对方<b>第一次</b>发消息时提醒一次「已被拉黑」，之后保持沉默。
       </n-alert>
     </n-card>
@@ -527,17 +532,61 @@ async function importConfig() {
         </n-space>
       </template>
     </n-modal>
-    </n-space>
+    </div>
+
+    <div class="save-dock">
+      <div class="save-status">
+        <span class="save-dot" :class="{ pending: needRestart }" />
+        <span>{{ needRestart ? "配置已保存，等待重启核心" : "连接与命令配置保存后需重启核心生效" }}</span>
+      </div>
+      <n-button size="small" type="primary" :loading="saving" :disabled="loadFailed" @click="save">保存配置</n-button>
+    </div>
   </div>
 </template>
 
 <style scoped>
-/* 设置页容器：加宽到 720px，卡片间距走 n-space large（16px）（§5.3） */
 .settings {
-  max-width: 720px;
+  width: 100%;
+  max-width: 1080px;
+  padding-bottom: 76px;
 }
-/* 危险操作卡：低透明度错误色底，不加硬边框 */
-.danger-card {
+.settings-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 16px;
+}
+.settings-grid > :deep(.n-card) {
+  height: 100%;
+}
+.settings-grid > :deep(.danger-card) {
   background: var(--error-soft);
+}
+.save-dock {
+  position: fixed;
+  z-index: 8;
+  right: 28px;
+  bottom: 20px;
+  left: calc(236px + 28px);
+  display: flex;
+  max-width: 1024px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 11px 13px 11px 16px;
+  margin-left: auto;
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  box-shadow: var(--shadow-3);
+  backdrop-filter: blur(16px);
+}
+:global(.app-frame.sidebar-compact) .save-dock { left: 96px; }
+:global(.app-frame.narrow) .save-dock { right: 20px; }
+.save-status { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 11.5px; }
+.save-dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--success); }
+.save-dot.pending { background: var(--warning); }
+@media (max-width: 900px) {
+  .settings-grid { grid-template-columns: 1fr; }
 }
 </style>

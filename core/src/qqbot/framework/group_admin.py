@@ -9,7 +9,9 @@
 - 成员列表：GET /v2/groups/{group_openid}/members，游标分页（官方变更记录 20260903）。
 - 成员详情：GET /v2/groups/{group_openid}/members/{member_openid}。
 - 批量移除：POST /v2/groups/{group_openid}/batch_remove_members，30 QPM，单次 ≤20 人，
-  **内邀白名单，未开放报 11253**。
+  **2026-12 已转正**（不再 11253）：请求体只有 member_openids，响应
+  `remove_members_result=success`；需群主与 WEB 管理端各开「移除群成员」开关，
+  否则 40103012 / 40103011。
 - 群黑名单：GET/POST /v2/groups/{group_openid}/member_blacklist，60 QPM，单次 ≤20 人，
   成员在群中时 add 失败；**内邀白名单，11253**。
 
@@ -37,6 +39,10 @@ MEMBER_BATCH_SIZE = 20
 
 # 群黑名单单页上限（默认 20，最大 100）
 BLACKLIST_MAX_LIMIT = 100
+
+# 批量移除的权限开关错误码（官方 2026-12 转正文档；不再报 11253）
+REMOVE_GROUP_PERMISSION_DENIED = 40103012  # 群主关闭了群内「移除群成员」开关
+REMOVE_BOT_PERMISSION_DENIED = 40103011    # WEB 管理端关闭了机器人「移除群成员」开关
 
 
 def _chunks(items: list[str], size: int) -> Iterator[list[str]]:
@@ -203,18 +209,19 @@ class GroupAdminService:
                     e, "群成员详情查询", f"group={group_openid} member={member_openid}"
                 ) from e
 
-    async def batch_remove(
-        self, group_openid: str, member_openids: list[str], add_to_blacklist: bool = False
-    ) -> dict:
+    async def batch_remove(self, group_openid: str, member_openids: list[str]) -> dict:
         """批量移除群成员（30 QPM，单次 ≤20，超员自动按 20 分片顺序调用）。
 
-        返回 `{"fail_openids": [...]}`——各片 `add_to_member_blacklist_fail_openids`
-        的合并列表（平台对移除动作只返回总体结果，逐人失败仅出现在拉黑环节）。
+        官方 2026-12 转正接口：请求体**只有** `member_openids`，响应
+        `{"remove_members_result": "success"}`；权限开关错误码翻成可操作文案。
+        成功返回 `{"success": True, "requested": N}`，失败抛 `GroupAdminError`。
+
+        边界：分片顺序执行且整段持锁，中途某片失败时前几片可能已生效——不回滚，
+        返回体也不代表「N 个都真被移除了」（成员本来不在群里时平台仍可能回 success）。
         """
         self._require_api()
         if not member_openids:
             raise GroupAdminError("批量移除的成员列表不能为空")
-        merged_fail: list[str] = []
         async with self._sem:
             for chunk in _chunks(member_openids, MEMBER_BATCH_SIZE):
                 route = Route(
@@ -223,24 +230,29 @@ class GroupAdminService:
                 )
                 try:
                     resp = await self.api._http.request(
-                        route,
-                        json={
-                            "member_openids": chunk,
-                            "add_to_member_blacklist": add_to_blacklist,
-                        },
+                        route, json={"member_openids": chunk}
                     )
                 except RuntimeError as e:
+                    code = getattr(e, "code", 0) or 0
+                    if code == REMOVE_GROUP_PERMISSION_DENIED:
+                        raise GroupAdminError(
+                            "批量移除群成员失败：群主已关闭「移除群成员」权限，请在群设置里打开"
+                        ) from e
+                    if code == REMOVE_BOT_PERMISSION_DENIED:
+                        raise GroupAdminError(
+                            "批量移除群成员失败：机器人已关闭「移除群成员」权限，请到 WEB 管理端打开"
+                        ) from e
                     raise self._translate(
                         e, "批量移除群成员", f"group={group_openid} 本批 {len(chunk)} 人"
                     ) from e
-                fails = resp.get("add_to_member_blacklist_fail_openids") if isinstance(resp, dict) else None
-                if fails:
-                    merged_fail.extend(fails)
-        log.info(
-            "批量移除：请求 %d 个，失败 %d 个，group=%s",
-            len(member_openids), len(merged_fail), group_openid,
-        )
-        return {"fail_openids": merged_fail}
+                result = resp.get("remove_members_result") if isinstance(resp, dict) else None
+                if result != "success":
+                    raise GroupAdminError(
+                        f"批量移除群成员失败：平台未返回 success"
+                        f"（group={group_openid}，本批 {len(chunk)} 人，响应 {result!r}）"
+                    )
+        log.info("批量移除成功：请求 %d 个，group=%s", len(member_openids), group_openid)
+        return {"success": True, "requested": len(member_openids)}
 
     async def list_blacklist(self, group_openid: str, cursor: str = "", limit: int = 20) -> dict:
         """群黑名单列表（分页），limit > 100 时截到 100，参数透传不自动翻页。"""

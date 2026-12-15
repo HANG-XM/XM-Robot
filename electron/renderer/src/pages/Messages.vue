@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { computed, h, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import {
   NButton,
   NCard,
@@ -10,12 +10,14 @@ import {
   NRadioGroup,
   NSelect,
   NSpace,
+  NTag,
   useMessage,
 } from "naive-ui";
 import CtxMenu from "../components/CtxMenu.vue";
 import EmptyState from "../components/EmptyState.vue";
 import MessageBubble from "../components/MessageBubble.vue";
 import PageHeader from "../components/PageHeader.vue";
+import AppIcon from "../components/AppIcon.vue";
 import { closeCtxMenu } from "../components/ctxMenu";
 import { download, get } from "../api/client";
 import { useMessagesStore } from "../stores/messages";
@@ -34,9 +36,66 @@ function timeCell(timestamp) {
   return `${md} ${hms}`;
 }
 
+function directionCell(row) {
+  const outgoing = row.direction === "out";
+  return h(NTag, { size: "tiny", bordered: false, type: outgoing ? "info" : "success" }, () => outgoing ? "发出" : "收到");
+}
+
+function sceneCell(row) {
+  return h(NTag, { size: "tiny", bordered: false, type: row.message_scene === "c2c" ? "default" : "warning" }, () => row.message_scene === "c2c" ? "单聊" : "群聊");
+}
+
 // ---------- 实时流（原逻辑保持不动） ----------
 
 const view = ref("bubble"); // bubble / table
+const streamEl = ref(null);
+const followLatest = ref(true);
+const newMessageCount = ref(0);
+
+function isNearLatest() {
+  const el = streamEl.value;
+  if (!el) return true;
+  return store.order === "desc"
+    ? el.scrollTop <= 48
+    : el.scrollTop + el.clientHeight >= el.scrollHeight - 48;
+}
+
+function jumpToLatest() {
+  const el = streamEl.value;
+  if (!el) return;
+  el.scrollTop = store.order === "desc" ? 0 : el.scrollHeight;
+  followLatest.value = true;
+  newMessageCount.value = 0;
+}
+
+function onStreamScroll() {
+  followLatest.value = isNearLatest();
+  if (followLatest.value) newMessageCount.value = 0;
+}
+
+// 只有真实新增消息才计数；回填、切筛选条件与切视图不应被误报成「新消息」。
+watch(
+  () => store.list[store.list.length - 1]?.uid,
+  async (newUid, oldUid) => {
+    if (!newUid || newUid === oldUid) return;
+    await nextTick();
+    if (!streamEl.value) return;
+    const latest = store.list[store.list.length - 1];
+    if (!store.filtered.some((m) => m.uid === latest?.uid)) return;
+    if (followLatest.value) jumpToLatest();
+    else newMessageCount.value += 1;
+  }
+);
+
+// 筛选、排序与视图变化后，若用户原本就在最新端，继续保持最新端。
+watch(
+  [view, mode, () => store.order, () => store.sceneFilter, () => store.timeRange],
+  async () => {
+    await nextTick();
+    if (mode.value === "live" && view.value === "bubble" && followLatest.value) jumpToLatest();
+  },
+  { deep: true }
+);
 
 /**
  * 附件占位文案：图片/文件类消息的 content 往往是空串（平台把附件放在
@@ -76,14 +135,14 @@ const columns = [
   {
     title: "场景",
     key: "message_scene",
-    width: 70,
-    render: (row) => (row.message_scene === "c2c" ? "单聊" : "群聊"),
+    width: 78,
+    render: sceneCell,
   },
   {
     title: "方向",
     key: "direction",
-    width: 60,
-    render: (row) => (row.direction === "out" ? "发出" : "收到"),
+    width: 68,
+    render: directionCell,
   },
   { title: "用户", key: "user_openid", width: 140, ellipsis: true },
   { title: "内容", key: "content", render: (row) => contentCell(row) },
@@ -146,6 +205,7 @@ const historyRows = ref([]);
 const historyTotal = ref(0);
 const historyPage = ref(1);
 const historyLoading = ref(false);
+let historyQuerySeq = 0;
 /** 是否已经查过一次：切 tab 时只在「还没查过」的情况下自动拉，避免每次切换都打接口。 */
 const historyLoaded = ref(false);
 
@@ -178,17 +238,19 @@ function historyParams(page) {
 }
 
 async function queryHistory(page = 1) {
+  const seq = ++historyQuerySeq;
   historyLoading.value = true;
   try {
     const data = await get(`/api/messages?${historyParams(page).toString()}`);
+    if (seq !== historyQuerySeq) return; // 旧请求晚到：不要覆盖更新的筛选结果
     historyRows.value = data.items || [];
     historyTotal.value = data.total || 0;
     historyPage.value = data.page || page;
     historyLoaded.value = true;
   } catch (e) {
-    message.error(`查询失败：${e.response?.data?.detail || e.message}`);
+    if (seq === historyQuerySeq) message.error(`查询失败：${e.response?.data?.detail || e.message}`);
   } finally {
-    historyLoading.value = false;
+    if (seq === historyQuerySeq) historyLoading.value = false;
   }
 }
 
@@ -258,14 +320,14 @@ const historyColumns = [
   {
     title: "方向",
     key: "direction",
-    width: 60,
-    render: (row) => (row.direction === "out" ? "发出" : "收到"),
+    width: 68,
+    render: directionCell,
   },
   {
     title: "场景",
     key: "message_scene",
-    width: 70,
-    render: (row) => (row.message_scene === "c2c" ? "单聊" : "群聊"),
+    width: 78,
+    render: sceneCell,
   },
   { title: "用户", key: "user_openid", width: 150, ellipsis: true },
   { title: "群", key: "group_openid", width: 150, ellipsis: true },
@@ -279,15 +341,17 @@ const historyPagination = computed(() => ({
 }));
 
 // 数据由 App.vue 常驻 /ws/events 写入 store；进入页面时为空则拉一次历史
-onMounted(() => {
-  if (store.list.length === 0) {
-    store.fetchRecent().catch(() => {});
-  }
+onMounted(async () => {
   // 「点空白 / 失焦收右键菜单」：页面级唯一一个监听（0.3.12 前是每气泡两个，
   // 1000 条气泡 = 2000 个全局监听，每次点击全部空跑）。捕获阶段保证先于页面
   // 内其他 click 行为。菜单本体由 <ctx-menu> 渲染一份（teleport 到 body）。
   window.addEventListener("click", closeCtxMenu, true);
   window.addEventListener("blur", closeCtxMenu, true);
+  if (store.list.length === 0) {
+    await store.fetchRecent().catch(() => {});
+  }
+  await nextTick();
+  if (followLatest.value) jumpToLatest();
 });
 onBeforeUnmount(() => {
   window.removeEventListener("click", closeCtxMenu, true);
@@ -297,9 +361,14 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="page">
-    <page-header title="消息流" subtitle="实时收发的消息记录" />
+    <page-header eyebrow="Messages" title="消息流" subtitle="实时跟踪消息收发，或按用户、群聊与时间检索历史记录。">
+      <template #actions>
+        <n-tag v-if="mode === 'live'" size="small" :bordered="false" type="info">已加载 {{ store.list.length }} 条</n-tag>
+      </template>
+    </page-header>
 
-    <n-space class="toolbar" :size="8">
+    <div class="filter-toolbar message-toolbar">
+      <n-space :size="8">
       <n-radio-group v-model:value="mode" size="small">
         <n-radio-button value="live">实时流</n-radio-button>
         <n-radio-button value="history">历史检索</n-radio-button>
@@ -327,39 +396,60 @@ onBeforeUnmount(() => {
           start-placeholder="开始时间"
           end-placeholder="结束时间"
         />
+        <n-button v-if="store.timeRange" size="small" tertiary @click="store.timeRange = null">清除时间</n-button>
       </template>
-    </n-space>
+      </n-space>
+    </div>
 
     <!-- 实时流：内存 store（最近 1000 条） -->
     <template v-if="mode === 'live'">
-      <n-card v-if="view === 'bubble'" size="small" class="bubble-card" style="flex: 1; overflow: auto">
-        <div class="stream">
-          <template v-for="item in displayItems" :key="item.uid">
-            <div v-if="item.divider" class="day-divider"><span>{{ item.label }}</span></div>
-            <message-bubble v-else :msg="item" />
-          </template>
-          <empty-state
-            v-if="!store.displayed.length"
-            text="还没有消息，去 QQ 群里说句话试试"
-            :sub="`当前只展示已加载的最近 ${store.list.length} 条，更早的记录请切换到「历史检索」`"
-          />
-        </div>
-      </n-card>
-      <n-data-table
-        v-else
-        :key="tableKey"
-        class="live-table"
-        :columns="columns"
-        :data="store.displayed"
-        size="small"
-        flex-height
-        :pagination="{ pageSize: 50 }"
-      />
+      <div v-if="view === 'bubble'" class="bubble-wrap">
+        <n-card
+          size="small"
+          class="bubble-card"
+          :content-style="{ padding: '8px', height: '100%' }"
+        >
+          <div ref="streamEl" class="stream-scroll" @scroll.passive="onStreamScroll">
+            <div class="stream">
+              <template v-for="item in displayItems" :key="item.uid">
+                <div v-if="item.divider" class="day-divider"><span>{{ item.label }}</span></div>
+                <message-bubble v-else v-memo="[item]" :msg="item" />
+              </template>
+              <empty-state
+                v-if="!store.displayed.length"
+                text="还没有消息，去 QQ 群里说句话试试"
+                :sub="`当前只展示已加载的最近 ${store.list.length} 条，更早的记录请切换到「历史检索」`"
+              />
+            </div>
+          </div>
+        </n-card>
+        <n-button
+          v-if="!followLatest"
+          class="jump-latest"
+          size="small"
+          type="primary"
+          round
+          @click="jumpToLatest"
+        >
+          {{ newMessageCount ? `回到最新（${newMessageCount} 条新消息）` : "回到最新" }}
+        </n-button>
+      </div>
+      <div v-else class="data-surface live-table">
+        <n-data-table
+          :key="tableKey"
+          class="modern-table"
+          :columns="columns"
+          :data="store.displayed"
+          size="medium"
+          flex-height
+          :pagination="{ pageSize: 50 }"
+        />
+      </div>
     </template>
 
     <!-- 历史检索：落库全量查询 + CSV 导出 -->
     <template v-else>
-      <n-card size="small" class="filter-card">
+      <div class="filter-toolbar history-filters">
         <n-space :size="8" align="center" :wrap="true">
           <n-select
             v-model:value="historyForm.direction"
@@ -402,27 +492,29 @@ onBeforeUnmount(() => {
             查询
           </n-button>
           <n-button size="small" :disabled="historyLoading" @click="resetHistory">重置</n-button>
-          <n-button size="small" :disabled="historyLoading" @click="exportHistory">导出 CSV</n-button>
+          <n-button size="small" :disabled="historyLoading" @click="exportHistory"><template #icon><AppIcon name="download" :size="14" /></template>导出 CSV</n-button>
         </n-space>
-      </n-card>
-      <n-data-table
-        class="history-table"
-        :columns="historyColumns"
-        :data="historyRows"
-        :remote="true"
-        :pagination="historyPagination"
-        :loading="historyLoading"
-        size="small"
-        flex-height
-        @update:page="onHistoryPage"
-      >
-        <template #empty>
-          <empty-state
-            text="没有符合条件的消息"
-            sub="换个关键词或放宽时间范围再试；刚启动核心时库可能还是空的"
-          />
-        </template>
-      </n-data-table>
+      </div>
+      <div class="data-surface history-table">
+        <n-data-table
+          class="modern-table"
+          :columns="historyColumns"
+          :data="historyRows"
+          :remote="true"
+          :pagination="historyPagination"
+          :loading="historyLoading"
+          size="medium"
+          flex-height
+          @update:page="onHistoryPage"
+        >
+          <template #empty>
+            <empty-state
+              text="没有符合条件的消息"
+              sub="换个关键词或放宽时间范围再试；刚启动核心时库可能还是空的"
+            />
+          </template>
+        </n-data-table>
+      </div>
     </template>
 
     <!-- 右键菜单本体：全页只渲染这一份，开/关由共享状态驱动 -->
@@ -432,7 +524,32 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .page { display: flex; flex-direction: column; height: 100%; }
-.toolbar { margin-bottom: 12px; flex: none; }
+.message-toolbar :deep(.n-space) { row-gap: 10px !important; }
+.history-filters { margin-bottom: 12px; }
+.history-filters :deep(.n-space) { row-gap: 9px !important; }
+.bubble-wrap {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.bubble-card {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.stream-scroll {
+  height: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.jump-latest {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  z-index: 3;
+  box-shadow: var(--shadow-2);
+}
 /* 气泡流：内容最大 720px 居中，超宽屏不满铺（§5.4） */
 .stream { max-width: 720px; margin: 0 auto; }
 /* 跨天日期分隔线：两侧细线夹日期 */
@@ -460,18 +577,19 @@ onBeforeUnmount(() => {
    用户原话「现在太小了」）。这里直接用视口减去本页固定占位（上下 padding 44 +
    页头 ~51 + 工具条 ~40 + 过滤卡 ~64 + 余量 20 ≈ 220），任何父级布局下都成立。
    flex: none 是必须的：flex-basis 0% 会盖掉 height，加了等于没加。 */
-.filter-card { margin-bottom: 12px; flex: none; }
 .history-table {
   flex: none;
-  height: calc(100vh - 220px);
-  min-height: 420px;
+  height: calc(100vh - 286px);
+  min-height: 380px;
 }
+.history-table :deep(.n-data-table),
+.live-table :deep(.n-data-table) { height: 100%; }
 
 /* 实时流的表格视图与历史检索对齐同高：两处都是 50 行/页的全量表格，
    高度不一样会让切换视图时眼睛要重新找位置（页头 + 工具条 ≈ 190，没有过滤卡）。 */
 .live-table {
   flex: none;
-  height: calc(100vh - 190px);
-  min-height: 420px;
+  height: calc(100vh - 220px);
+  min-height: 380px;
 }
 </style>

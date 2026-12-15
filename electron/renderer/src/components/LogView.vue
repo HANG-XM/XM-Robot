@@ -64,11 +64,21 @@ const COLOR_VAR = {
 function colorOf(level) {
   return COLOR_VAR[level] || "var(--muted)";
 }
+function logKey(log) {
+  return log._uid || `${log.seq ?? "log"}-${log.time}-${log.message}`;
+}
 </script>
 
 <template>
   <div ref="box" class="log-view">
-    <div v-for="(l, i) in shown" :key="i" class="line" :class="l.level.toLowerCase()" :style="{ color: colorOf(l.level) }">
+    <div
+      v-for="l in shown"
+      :key="logKey(l)"
+      v-memo="[l]"
+      class="line"
+      :class="l.level.toLowerCase()"
+      :style="{ color: colorOf(l.level) }"
+    >
       <span class="time">{{ l.time }}</span>
       <span class="level">[{{ l.level }}]</span>
       <span class="name">[{{ l.name }}]</span>

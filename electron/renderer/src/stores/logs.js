@@ -13,6 +13,7 @@ import { inTimeRange, logTimeToMs } from "../timeRange";
 import { loadOrder, saveOrder } from "../orderPref";
 
 const MAX_LOGS = 2000;
+let uidSeq = 0;
 
 export const useLogsStore = defineStore("logs", {
   state: () => ({
@@ -25,16 +26,15 @@ export const useLogsStore = defineStore("logs", {
   }),
   getters: {
     filtered(state) {
+      const kw = state.keyword.trim().toLowerCase();
       return state.list.filter((item) => {
         if (state.levelFilter !== "ALL" && item.level !== state.levelFilter) return false;
-        if (state.keyword) {
-          const kw = state.keyword.toLowerCase();
-          if (
-            !item.message.toLowerCase().includes(kw) &&
-            !item.name.toLowerCase().includes(kw)
-          ) {
-            return false;
-          }
+        if (
+          kw &&
+          !item.message.toLowerCase().includes(kw) &&
+          !item.name.toLowerCase().includes(kw)
+        ) {
+          return false;
         }
         return inTimeRange(logTimeToMs(item.time), state.timeRange);
       });
@@ -55,7 +55,7 @@ export const useLogsStore = defineStore("logs", {
     add(log) {
       if (log.seq != null && log.seq <= this.lastSeq) return; // 回填与增量重叠：丢弃旧序号
       if (log.seq != null) this.lastSeq = log.seq;
-      this.list.push(log);
+      this.list.push({ ...log, _uid: ++uidSeq });
       if (this.list.length > MAX_LOGS) {
         this.list.splice(0, this.list.length - MAX_LOGS);
       }

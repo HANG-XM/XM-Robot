@@ -11,6 +11,7 @@ import {
 } from "naive-ui";
 import PageHeader from "../components/PageHeader.vue";
 import EmptyState from "../components/EmptyState.vue";
+import AppIcon from "../components/AppIcon.vue";
 import { get } from "../api/client";
 
 const message = useMessage();
@@ -23,8 +24,10 @@ const rows = ref([]);
 const total = ref(0);
 const page = ref(1);
 const loading = ref(false);
+let querySeq = 0;
 
 async function query(p = 1) {
+  const seq = ++querySeq;
   loading.value = true;
   try {
     const q = new URLSearchParams();
@@ -33,13 +36,14 @@ async function query(p = 1) {
     if (actionFilter.value.trim()) q.set("action", actionFilter.value.trim());
     if (onlyFailed.value) q.set("only_failed", "true");
     const data = await get(`/api/audit?${q.toString()}`);
+    if (seq !== querySeq) return;
     rows.value = data.items || [];
     total.value = data.total || 0;
     page.value = data.page || p;
   } catch (e) {
-    message.error(`查询失败：${e.response?.data?.detail || e.message}`);
+    if (seq === querySeq) message.error(`查询失败：${e.response?.data?.detail || e.message}`);
   } finally {
-    loading.value = false;
+    if (seq === querySeq) loading.value = false;
   }
 }
 
@@ -103,51 +107,62 @@ onMounted(() => query(1));
 
 <template>
   <div class="page">
-    <page-header title="操作记录" subtitle="敏感操作的审计日志（插件 / 主动消息 / 配置 / 黑名单 / 清理）" />
+    <page-header eyebrow="Audit" title="操作记录" subtitle="追踪插件、消息、配置与数据管理操作，快速定位异常。">
+      <template #actions><span class="record-count">共 {{ total }} 条记录</span></template>
+    </page-header>
 
-    <n-space class="toolbar" :size="8" align="center">
+    <div class="filter-toolbar">
       <n-input
         v-model:value="actionFilter"
-        size="small"
+        size="medium"
         placeholder="按动作过滤，如 plugin.enable"
         clearable
-        style="width: 240px"
+        style="width: 280px"
         @keyup.enter="query(1)"
-      />
-      <n-button type="primary" size="small" :loading="loading" @click="query(1)">查询</n-button>
+      >
+        <template #prefix><AppIcon name="filter" :size="15" /></template>
+      </n-input>
+      <n-button type="primary" size="medium" :loading="loading" @click="query(1)">查询记录</n-button>
       <n-checkbox v-model:checked="onlyFailed" :disabled="loading" @update:checked="query(1)">
         只看失败
       </n-checkbox>
-    </n-space>
+      <span class="toolbar-spacer" />
+      <n-button v-if="actionFilter || onlyFailed" size="medium" tertiary @click="actionFilter = ''; onlyFailed = false; query(1)">清除筛选</n-button>
+    </div>
 
-    <n-data-table
-      class="table"
-      :columns="columns"
-      :data="rows"
-      :remote="true"
-      :pagination="pagination"
-      :loading="loading"
-      :row-props="rowProps"
-      size="small"
-      flex-height
-      @update:page="onPageChange"
-    >
-      <template #empty>
-        <empty-state
-          :text="onlyFailed ? '没有失败记录' : '还没有操作记录'"
-          :sub="onlyFailed ? '取消「只看失败」查看全部记录' : '启用插件、发主动消息、改配置等操作都会记在这里'"
-        />
-      </template>
-    </n-data-table>
+    <div class="data-surface table">
+      <n-data-table
+        class="modern-table"
+        :columns="columns"
+        :data="rows"
+        :remote="true"
+        :pagination="pagination"
+        :loading="loading"
+        :row-props="rowProps"
+        size="medium"
+        flex-height
+        @update:page="onPageChange"
+      >
+        <template #empty>
+          <empty-state
+            :text="onlyFailed ? '没有失败记录' : '还没有操作记录'"
+            :sub="onlyFailed ? '取消「只看失败」查看全部记录' : '启用插件、发主动消息、改配置等操作都会记在这里'"
+          />
+        </template>
+      </n-data-table>
+    </div>
   </div>
 </template>
 
 <style scoped>
 .page { display: flex; flex-direction: column; height: 100%; }
-.toolbar { margin-bottom: 12px; flex: none; }
-/* flex:1 的 basis 是 0%，父链高度断传时表格会被算成 0 高只剩表头 ——
-   与历史检索同款修法：放弃 flex 传递，直接给定高。 */
-.table { flex: none; height: calc(100vh - 220px); min-height: 420px; }
+.record-count { color: var(--muted); font-size: 11.5px; }
+.table {
+  flex: none;
+  height: calc(100vh - 238px);
+  min-height: 380px;
+}
+.table :deep(.n-data-table) { height: 100%; }
 /* 失败原因用告警色而不是纯红：它是「这次没做成」，不是系统崩了 */
 .err-text { color: var(--warning); }
 /* 失败行淡淡压一层底色。::v-deep 因为行是 n-data-table 内部渲染的 */

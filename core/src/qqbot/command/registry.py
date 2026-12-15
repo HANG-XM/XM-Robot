@@ -58,13 +58,6 @@ class CommandRegistry:
             return None
         return self._commands.get(name.lower())
 
-    def list_all(self) -> list[Command]:
-        """列出全部命令（按命令对象去重）。"""
-        seen: dict[int, Command] = {}
-        for cmd in self._commands.values():
-            seen[id(cmd)] = cmd
-        return list(seen.values())
-
     def unregister_plugin(self, plugin_name: str) -> int:
         """注销某插件的全部命令（reload/disable 时使用），返回注销数量。"""
         keys = [k for k, cmd in self._commands.items() if cmd.plugin_name == plugin_name]

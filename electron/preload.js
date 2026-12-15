@@ -2,7 +2,9 @@
  * preload：以 contextBridge 向渲染进程暴露最小 IPC 能力。
  */
 
-const { contextBridge, ipcRenderer } = require("electron");
+// Electron 默认启用 preload 沙箱：这里只能 require("electron")，不能 require node:fs，
+// 否则整个 preload 会在暴露 window.qqbot 之前抛错。
+const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
 contextBridge.exposeInMainWorld("qqbot", {
   /** 获取核心握手信息 { port, token }；未就绪时为 null */
@@ -43,6 +45,27 @@ contextBridge.exposeInMainWorld("qqbot", {
   openUserData: () => ipcRenderer.invoke("open-userdata"),
   /** 选择要发送的图片/文件：返回 { ok, path, name, size } 或 { ok:false, cancelled:true } */
   pickMediaFile: () => ipcRenderer.invoke("pick-media-file"),
+  /**
+   * 解析拖放文件的本地绝对路径。路径只在主进程/preload 边界出现，
+   * 渲染进程不直接依赖已废弃的 File.path，也不读取文件内容。
+   */
+  resolveDroppedFile: async (file) => {
+    try {
+      if (!file || typeof file.name !== "string") {
+        return { ok: false, error: "未收到有效文件" };
+      }
+      const filePath = webUtils.getPathForFile(file);
+      if (!filePath) return { ok: false, error: "无法读取本地文件路径" };
+      // 文件系统访问只在主进程完成；沙箱 preload 不直接读取文件内容。
+      return await ipcRenderer.invoke("inspect-dropped-file", {
+        path: filePath,
+        name: file.name,
+        type: file.type || "",
+      });
+    } catch (err) {
+      return { ok: false, error: err?.message || "读取拖放文件失败" };
+    }
+  },
   /**
    * 用系统默认浏览器/播放器打开链接（消息流里的图片原图、视频、文件）。
    * 只接受 http/https；返回 { ok } 或 { ok:false, error }。
